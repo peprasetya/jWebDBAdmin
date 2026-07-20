@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "jwebdbadmin",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": ["run.sh", "8080"],
+      "port": 8080
+    }
+  ]
+}

@@ -1,0 +1,88 @@
+package id.prasetya.jwebdbadmin;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.util.HashMap;
+import java.util.Map;
+
+import javax.servlet.ServletException;
+import javax.servlet.http.HttpServlet;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import javax.servlet.http.HttpSession;
+
+/**
+ * Tomcat adapter: maps /api/* and /auth to Core. Static files (index.html,
+ * app.css, app.js) are served by Tomcat's default servlet from the WAR root.
+ */
+public class AppServlet extends HttpServlet {
+
+    private static final long serialVersionUID = 1L;
+
+    public void init() {
+        Config.props(); // load config at deploy time (creates a template on first run)
+    }
+
+    protected void service(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+        String method = request.getMethod();
+        if (!method.equals("GET") && !method.equals("POST")) {
+            response.sendError(405);
+            return;
+        }
+        String path = request.getRequestURI().substring(request.getContextPath().length());
+        int semi = path.indexOf(';'); // strip ;jsessionid=...
+        if (semi >= 0) path = path.substring(0, semi);
+
+        Map<String, String> query = new HashMap<String, String>();
+        java.util.Enumeration<String> names = request.getParameterNames();
+        while (names.hasMoreElements()) {
+            String n = names.nextElement();
+            query.put(n, request.getParameter(n));
+        }
+
+        String body = null;
+        if (method.equals("POST")) {
+            StringBuilder sb = new StringBuilder();
+            BufferedReader r = request.getReader();
+            char[] buf = new char[4096];
+            int n;
+            while ((n = r.read(buf)) > 0) sb.append(buf, 0, n);
+            body = sb.toString();
+        }
+
+        final HttpSession session = request.getSession(true);
+        Core.Sess sess = new Core.Sess() {
+            public Object attr(String key) { return session.getAttribute(key); }
+            public void attr(String key, Object value) {
+                if (value == null) session.removeAttribute(key);
+                else session.setAttribute(key, value);
+            }
+            public void invalidate() { session.invalidate(); }
+        };
+
+        String scheme = request.getScheme();
+        int port = request.getServerPort();
+        boolean dfl = (scheme.equals("http") && port == 80) || (scheme.equals("https") && port == 443);
+        String baseUrl = scheme + "://" + request.getServerName() + (dfl ? "" : ":" + port) + request.getContextPath();
+
+        Core.Resp resp = Core.handle(method, path, query, body, sess, baseUrl);
+        if (resp.redirect != null) {
+            response.sendRedirect(resp.redirect);
+            return;
+        }
+        response.setStatus(resp.status);
+        response.setContentType(resp.type);
+        response.setHeader("Cache-Control", "no-cache, no-store");
+        for (Map.Entry<String, String> h : resp.headers.entrySet())
+            response.setHeader(h.getKey(), h.getValue());
+        if (resp.writer != null) {
+            resp.writer.write(response.getOutputStream());
+            return;
+        }
+        PrintWriter out = response.getWriter();
+        out.print(resp.body);
+        out.flush();
+    }
+}

@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>jWebDBAdmin</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='0.9em' font-size='90'>🗄️</text></svg>">
+<link rel="stylesheet" href="app.css?v=7">
+</head>
+<body>
+
+<!-- ===== login ===== -->
+<div id="loginView" hidden>
+  <div class="loginCard">
+    <div class="loginLogo">🗄️</div>
+    <h1>jWebDBAdmin</h1>
+    <p class="loginSub">Java Web Database Administrator</p>
+    <button id="googleBtn" class="primary"><svg class="gicon" viewBox="0 0 480 480" aria-hidden="true"><path fill="#EA4335" d="M240 95c35 0 67 12 92 36l69-69C359 24 304 0 240 0 146 0 65 54 26 132l80 62C124 137 177 95 240 95z"/><path fill="#4285F4" d="M470 246c0-16-2-31-4-46H240v90h129c-6 30-23 55-48 72l77 60c45-42 71-104 71-177z"/><path fill="#FBBC05" d="M106 286c-5-15-8-30-8-46s3-31 8-46l-80-62C9 165 0 201 0 240c0 39 9 75 26 108l80-62z"/><path fill="#34A853" d="M240 480c65 0 119-21 159-58l-77-60c-22 15-49 23-82 23-63 0-116-42-135-99l-80 62C65 426 146 480 240 480z"/></svg> Sign in with Google</button>
+    <div id="loginMsg"></div>
+  </div>
+</div>
+
+<!-- ===== app ===== -->
+<div id="appView" hidden>
+<header>
+  <button id="menuBtn" class="iconbtn" title="Menu" aria-label="Menu">☰</button>
+  <span class="logo">jWebDBAdmin</span>
+  <select id="dbSelect" title="Active database">
+    <option value="">— no database —</option>
+  </select>
+  <span id="connDot" class="dot" title="Not connected"></span>
+  <span class="spacer"></span>
+  <span id="userName" class="userName"></span>
+  <button id="aiBtn" class="iconbtn" title="AI assistant" hidden>✨</button>
+  <button id="settingsBtn" class="iconbtn" title="Settings">⚙</button>
+  <button id="logoutBtn" class="iconbtn" title="Sign out">⏻</button>
+</header>
+
+<div id="layout">
+  <aside id="sidebar">
+    <section>
+      <h2>Favorites</h2>
+      <ul id="favList" class="itemlist"></ul>
+    </section>
+    <section>
+      <h2>Tables <button id="refreshMetaBtn" class="mini" title="Reload schema">↻</button></h2>
+      <input id="tableFilter" type="search" placeholder="Filter tables…" autocomplete="off">
+      <ul id="tableList" class="itemlist"></ul>
+    </section>
+    <section>
+      <h2>History</h2>
+      <ul id="histList" class="itemlist"></ul>
+    </section>
+    <section>
+      <h2>Databases <button id="addDbBtn" class="mini" title="Add database">+</button></h2>
+      <ul id="dbList" class="itemlist"></ul>
+    </section>
+  </aside>
+  <div id="backdrop"></div>
+
+  <main>
+    <div id="editorWrap">
+      <textarea id="sql" spellcheck="false" autocapitalize="off" autocomplete="off"
+        placeholder="Type SQL here…   Ctrl+Space = autocomplete,  Ctrl+Enter = run,  {{name}} = favorite parameter"></textarea>
+      <div id="acBox" hidden></div>
+    </div>
+
+    <div id="paramsPanel" hidden>
+      <span class="paramsTitle">Parameters</span>
+      <div id="paramInputs"></div>
+    </div>
+
+    <div id="toolbar">
+      <button id="runBtn" class="primary">▶ Run</button>
+      <button id="saveFavBtn">☆ Favorite</button>
+      <button id="csvBtn" title="Download the full result as CSV (no row limit)">⬇ CSV</button>
+      <button id="clearBtn">Clear</button>
+      <span id="status"></span>
+    </div>
+
+    <div id="results"></div>
+  </main>
+
+  <aside id="aiPanel" hidden>
+    <div class="aiHead">
+      <span class="aiTitle">✨ AI assistant</span>
+      <span id="aiModel" class="aiModel"></span>
+      <span class="spacer"></span>
+      <button id="aiClearBtn" class="iconbtn" title="Clear conversation">🗑</button>
+      <button id="aiCloseBtn" class="iconbtn" title="Close">✕</button>
+    </div>
+    <div id="aiMsgs">
+      <div class="aiHint">Ask for SQL or an analysis of the current result.
+        Read-only queries (SELECT, SHOW, EXPLAIN…) run automatically; anything that
+        modifies data becomes a suggestion you can send to the editor.</div>
+    </div>
+    <div class="aiInputRow">
+      <textarea id="aiInput" rows="2" placeholder="e.g. total salary per dept, or: why is this query slow?"></textarea>
+      <div class="aiSendCol">
+        <select id="aiReason" title="Reasoning effort">
+          <option value="none">reasoning: none</option>
+          <option value="low">reasoning: low</option>
+          <option value="medium">reasoning: medium</option>
+          <option value="high">reasoning: high</option>
+        </select>
+        <button id="aiSendBtn" class="primary">➤</button>
+      </div>
+    </div>
+  </aside>
+</div>
+</div>
+
+<!-- ===== database add/edit ===== -->
+<dialog id="dbDialog">
+  <form method="dialog">
+    <h3 id="dbDlgTitle">Database</h3>
+    <label>Database ID <input id="dId" required placeholder="mydb"></label>
+    <label>Description <input id="dDesc" placeholder="Production MySQL"></label>
+    <label class="checkline"><input type="checkbox" id="dShared"> Shared with other users</label>
+    <label class="checkline" id="dEnabledLine" hidden><input type="checkbox" id="dEnabled"> Enabled</label>
+    <div class="dlgbtns">
+      <button type="button" id="dDeleteBtn" class="danger" hidden>Delete</button>
+      <span class="spacer"></span>
+      <button type="button" id="dCancelBtn">Cancel</button>
+      <button type="button" id="dSaveBtn" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ===== connect ===== -->
+<dialog id="connDialog">
+  <form method="dialog">
+    <h3 id="connDlgTitle">Connect</h3>
+    <label>JDBC URL
+      <select id="cUrlSel"></select>
+    </label>
+    <label id="cNewUrlLine" hidden>New URL <input id="cNewUrl" placeholder="jdbc:mysql://host:3306/db"></label>
+    <label>Login
+      <select id="cLoginSel"></select>
+    </label>
+    <div id="cNewLoginLines" hidden>
+      <label>DB user <input id="cNewLogin" autocomplete="off"></label>
+      <label>DB password <input id="cNewPassword" type="password" autocomplete="off"></label>
+    </div>
+    <div id="connMsg" class="testmsg"></div>
+    <div class="dlgbtns">
+      <span class="spacer"></span>
+      <button type="button" id="cCancelBtn">Cancel</button>
+      <button type="button" id="cConnectBtn" class="primary">Connect</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ===== favorite ===== -->
+<dialog id="favDialog">
+  <form method="dialog">
+    <h3 id="favDlgTitle">Save favorite</h3>
+    <input type="hidden" id="fId">
+    <label>Name <input id="fName" required placeholder="Monthly report"></label>
+    <label>Query <textarea id="fSql" rows="6" spellcheck="false"></textarea></label>
+    <p class="hint">Tip: use <code>{{name}}</code> placeholders — they become input fields when the favorite is opened.</p>
+    <div class="dlgbtns">
+      <button type="button" id="fDeleteBtn" class="danger" hidden>Delete</button>
+      <span class="spacer"></span>
+      <button type="button" id="fCancelBtn">Cancel</button>
+      <button type="button" id="fSaveBtn" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ===== settings ===== -->
+<dialog id="settingsDialog">
+  <form method="dialog">
+    <h3>Settings</h3>
+    <p class="hint" id="sDestructiveInfo"></p>
+
+    <h4>Users</h4>
+    <ul id="userList" class="mglist"></ul>
+    <div class="addline">
+      <input id="uGoogle" placeholder="google email">
+      <input id="uName" placeholder="username">
+      <button type="button" id="uAddBtn" class="mini2">Add</button>
+    </div>
+
+    <h4>JDBC drivers (DDRIVER)</h4>
+    <ul id="driverList" class="mglist"></ul>
+    <div class="addline">
+      <input id="drvClass" placeholder="com.mysql.jdbc.Driver">
+      <button type="button" id="drvAddBtn" class="mini2">Add</button>
+    </div>
+
+    <div class="dlgbtns">
+      <span class="spacer"></span>
+      <button type="button" id="sCloseBtn" class="primary">Close</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="app.js?v=7"></script>
+</body>
+</html>

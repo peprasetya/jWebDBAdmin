@@ -1,0 +1,13 @@
+out/
+build/
+drivers/*.jar
+database.properties
+database.properties.*
+!database.properties.sample
+syncweb-*
+
+# Eclipse / IDE metadata
+.project
+.classpath
+.settings/
+.DS_Store

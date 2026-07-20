@@ -1,0 +1,34 @@
+# jWebDBAdmin configuration — same keys as the old deployment's database.properties.
+# Keep this file OUTSIDE the WAR and the git repository. Lookup order:
+#   1. -Ddbadmin.config=/path/to/file
+#   2. $JWEBDBADMIN_CONFIG environment variable
+#   3. ${catalina.base}/conf/jwebdbadmin.properties      <- recommended for Tomcat
+#   4. ./database.properties                             <- standalone test runner
+#   5. classpath /database.properties                    <- legacy bundled WAR
+
+# --- admin database (USERS / DBLIST / DBURL / DBUSERS / DDRIVER / FAVORITES / HISTORY) ---
+driver=com.mysql.jdbc.Driver
+jdbcurl=jdbc:mysql://127.0.0.1:3306/jwebdbadmin
+user=jspdbadmin
+password=admin
+testsyntax=Select sysdate()
+
+# --- behavior ---
+allowDestructiveQuery=false
+# display limit for the web grid; the CSV download always exports ALL rows
+maxrows=1000
+
+# --- AI assistant (any OpenAI-compatible /chat/completions endpoint; unset = disabled) ---
+# Ollama example:
+#ai.url=http://127.0.0.1:11434/v1
+#ai.key=ollama
+#ai.model=qwen3.5:9b
+
+# --- OpenID login (REQUIRED — there are no built-in credentials) ---
+openid.clientid=your-client-id.apps.googleusercontent.com
+openid.secret=your-client-secret
+#openid.configurl=https://accounts.google.com/.well-known/openid-configuration
+#openid.scope=email profile
+# Set the registered OAuth redirect URI when running behind a reverse proxy,
+# e.g. https://your.host/DBAdmin/auth — otherwise it is derived from the request:
+#openid.authpoint=https://your.host/DBAdmin/auth
