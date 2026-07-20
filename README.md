@@ -1,6 +1,9 @@
 # Java Web Database Administrator (jWebDBAdmin)
 
-Open source: https://sourceforge.net/projects/jwebdbadmin/
+Current source: https://github.com/peprasetya/jWebDBAdmin — this is a full
+rewrite of the original 2005 project archived at
+https://sourceforge.net/projects/jwebdbadmin/ (kept there for history only;
+no longer maintained).
 
 A lightweight web SQL client with zero library dependencies — plain Java
 servlets for Tomcat 9, plain HTML/CSS/JS frontend. Drop-in replacement for the
