@@ -130,6 +130,7 @@ async function activateDb(id) {
 async function afterConnect() {
   await Promise.all([loadMetadata(), loadFavorites(), loadHistory()]);
   closeSidebar();
+  applyLink();
 }
 
 async function loadMetadata() {
@@ -260,6 +261,74 @@ $('#cConnectBtn').onclick = async () => {
   }
 };
 
+/* ================= deep links ================= */
+/* Sidebar rows are real <a href> elements, so ⌘/Ctrl+click, middle-click and
+   "Open link in new tab" work like they did in the original JSP app. The target
+   is kept in the URL fragment: it is never sent to the server (no SQL in access
+   logs) and the new tab reads it on startup. */
+
+let pendingLink = null;
+
+function linkTo(params) {
+  const p = new URLSearchParams();
+  if (currentDb) p.set('db', currentDb);
+  for (const k in params) if (params[k]) p.set(k, params[k]);
+  return location.pathname + '#' + p.toString();
+}
+
+function readLink() {
+  const p = new URLSearchParams(location.hash.replace(/^#/, ''));
+  const l = {};
+  for (const k of ['db', 'fav', 'table', 'sql']) if (p.get(k)) l[k] = p.get(k);
+  return Object.keys(l).length ? l : null;
+}
+
+/** A link that stays in the SPA on a plain click and opens a tab on ⌘/Ctrl+click. */
+function linkRow(href, activate, cls) {
+  const a = el('a', 'rowlink ' + (cls || 'rowmain'));
+  a.href = href;
+  a.onclick = ev => {
+    ev.stopPropagation();
+    if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    ev.preventDefault();
+    window.history.replaceState(null, '', href);   // keep the address bar shareable
+    activate();
+  };
+  return a;
+}
+
+/** Open whatever the URL fragment pointed at (called once the database is ready). */
+function applyLink() {
+  const l = pendingLink;
+  if (!l) return;
+  pendingLink = null;
+  if (l.fav) {
+    const f = favorites.find(x => x.id === l.fav);
+    if (f) loadFavorite(f);
+    else status('Favorite not found — it may have been deleted', 'err');
+  } else if (l.table) {
+    $('#sql').value = 'SELECT * FROM ' + l.table;
+    onEditorChanged();
+    runQuery();
+  } else if (l.sql) {
+    $('#sql').value = l.sql;
+    onEditorChanged();
+    closeSidebar();
+    const firstParam = $('#paramInputs input');
+    (firstParam || $('#sql')).focus();
+  }
+}
+
+/* Editing the fragment in the address bar (or Back/Forward) does not reload the
+   page, so open the new target here. replaceState() never fires this event. */
+window.addEventListener('hashchange', () => {
+  const l = readLink();
+  if (!l) return;
+  pendingLink = l;
+  if (l.db && l.db !== currentDb) activateDb(l.db);   // → afterConnect() → applyLink()
+  else applyLink();
+});
+
 /* ================= tables sidebar ================= */
 
 const expandedTables = new Set();
@@ -277,14 +346,13 @@ function renderTables() {
     const li = el('li');
     li.appendChild(el('span', 'ic', t.type === 'VIEW' ? '◇' : '▦'));
     li.appendChild(el('span', 'grow', t.name));
-    const sel = el('button', 'rowbtn', '▶');
-    sel.title = 'SELECT * FROM ' + t.name;
-    sel.onclick = ev => {
-      ev.stopPropagation();
+    const sel = linkRow(linkTo({ table: t.name }), () => {
       $('#sql').value = 'SELECT * FROM ' + t.name;
       onEditorChanged();
       runQuery();
-    };
+    }, 'rowbtn');
+    sel.textContent = '▶';
+    sel.title = 'SELECT * FROM ' + t.name + '   (⌘/Ctrl+click = new tab)';
     li.appendChild(sel);
     li.onclick = () => {
       expandedTables.has(t.name) ? expandedTables.delete(t.name) : expandedTables.add(t.name);
@@ -332,14 +400,15 @@ function renderFavorites() {
   list.innerHTML = '';
   for (const f of favorites) {
     const li = el('li');
-    li.appendChild(el('span', 'ic', '★'));
-    li.appendChild(el('span', 'grow', f.description || f.id));
+    const a = linkRow(linkTo({ fav: f.id }), () => loadFavorite(f));
+    a.appendChild(el('span', 'ic', '★'));
+    a.appendChild(el('span', 'grow', f.description || f.id));
+    a.title = f.sql + '\n\n⌘/Ctrl+click = new tab';
+    li.appendChild(a);
     const edit = el('button', 'rowbtn', '✎');
     edit.title = 'Edit';
     edit.onclick = ev => { ev.stopPropagation(); openFavDialog(f); };
     li.appendChild(edit);
-    li.onclick = () => loadFavorite(f);
-    li.title = f.sql;
     list.appendChild(li);
   }
   if (!favorites.length)
@@ -404,18 +473,18 @@ function renderHistory() {
   list.innerHTML = '';
   for (const h of history.slice(0, 30)) {
     const li = el('li');
-    const wrap = el('span', 'grow');
-    const sql = el('span', 'histSql', h.sql);
-    wrap.appendChild(sql);
-    wrap.appendChild(el('span', 'sub', h.count + '× · ' + new Date(h.lastExec).toLocaleString()));
-    li.appendChild(wrap);
-    li.title = h.sql;
-    li.onclick = () => {
+    const a = linkRow(linkTo({ sql: h.sql }), () => {
       $('#sql').value = h.sql;
       onEditorChanged();
       closeSidebar();
       $('#sql').focus();
-    };
+    });
+    const wrap = el('span', 'grow');
+    wrap.appendChild(el('span', 'histSql', h.sql));
+    wrap.appendChild(el('span', 'sub', h.count + '× · ' + new Date(h.lastExec).toLocaleString()));
+    a.appendChild(wrap);
+    a.title = h.sql + '\n\n⌘/Ctrl+click = new tab';
+    li.appendChild(a);
     list.appendChild(li);
   }
   if (!history.length)
@@ -1196,13 +1265,19 @@ async function loadState() {
 
 async function init() {
   try {
+    pendingLink = readLink();
+    if (pendingLink && pendingLink.db) {
+      currentDb = pendingLink.db;
+      localStorage.setItem('dbadmin.db', currentDb);
+    }
     if (!await loadState()) return;
-    if (currentDb) {
-      const d = db(currentDb);
-      if (d && d.connected) await afterConnect();
-      else { renderTables(); renderFavorites(); renderHistory(); }
+    const d = currentDb ? db(currentDb) : null;
+    if (d && d.connected) {
+      await afterConnect();
     } else {
       renderTables(); renderFavorites(); renderHistory();
+      // opened in a new tab without a live connection — offer to connect so the link can open
+      if (d && pendingLink) openConnDialog(d);
     }
   } catch (e) {
     showLogin(true);

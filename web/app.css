@@ -145,6 +145,13 @@ header {
 }
 /* icon column: long labels wrap on the next line aligned with the text, not the icon */
 .itemlist .ic { flex: 0 0 auto; }
+/* rows are real links (⌘/Ctrl+click opens a new tab) but must look like plain rows */
+.itemlist a.rowlink { color: inherit; text-decoration: none; }
+.itemlist a.rowmain {
+  flex: 1; min-width: 0;
+  display: flex; align-items: flex-start; gap: 6px;
+}
+.itemlist a.rowbtn { text-decoration: none; }
 .itemlist li:hover { background: var(--hover); }
 .itemlist li.active { background: var(--hover); outline: 1px solid var(--border); }
 .itemlist .grow { flex: 1; min-width: 0; }
