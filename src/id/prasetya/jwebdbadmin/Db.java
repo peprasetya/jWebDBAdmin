@@ -373,6 +373,28 @@ public final class Db {
         }
     }
 
+    /** "2026-11-15", "2026-11-15 10:30", "2026-11-15T10:30:00Z" → "2026-11-15". */
+    private static String datePart(String s) {
+        s = s.trim();
+        return s.length() > 10 ? s.substring(0, 10) : s;
+    }
+
+    private static String timePart(String s) {
+        s = s.trim();
+        int t = Math.max(s.indexOf(' '), s.indexOf('T'));
+        if (t >= 0) s = s.substring(t + 1);
+        return s.length() == 5 ? s + ":00" : s;
+    }
+
+    /** Normalizes date-only, "T" separator, missing seconds and trailing Z for Timestamp.valueOf. */
+    private static String timestampText(String s) {
+        s = s.trim().replace('T', ' ');
+        if (s.endsWith("Z")) s = s.substring(0, s.length() - 1);
+        if (s.length() == 10) return s + " 00:00:00";
+        if (s.length() == 16) return s + ":00";
+        return s;
+    }
+
     private static void setParam(PreparedStatement ps, int idx, Object v, Integer sqlType) throws SQLException {
         if (v == null) {
             ps.setNull(idx, sqlType != null ? sqlType.intValue() : Types.NULL);
@@ -388,13 +410,24 @@ public final class Db {
                     ps.setBigDecimal(idx, new java.math.BigDecimal(s.trim())); return;
                 case Types.BIT: case Types.BOOLEAN:
                     ps.setBoolean(idx, s.trim().equalsIgnoreCase("true") || s.trim().equals("1")); return;
+                case Types.DATE:
+                    if (s.trim().isEmpty()) { ps.setNull(idx, sqlType.intValue()); return; }
+                    ps.setDate(idx, java.sql.Date.valueOf(datePart(s))); return;
+                case Types.TIME:
+                    if (s.trim().isEmpty()) { ps.setNull(idx, sqlType.intValue()); return; }
+                    ps.setTime(idx, java.sql.Time.valueOf(timePart(s))); return;
+                case Types.TIMESTAMP:
+                    if (s.trim().isEmpty()) { ps.setNull(idx, sqlType.intValue()); return; }
+                    ps.setTimestamp(idx, java.sql.Timestamp.valueOf(timestampText(s))); return;
                 default:
-                    ps.setObject(idx, s, sqlType.intValue()); return;
+                    // Never pass a target SQL type with a String: old Connector/J serializes the
+                    // object (Java stream header \xAC\xED) instead of converting it. Let the DB coerce.
+                    ps.setString(idx, s); return;
             }
-        } catch (NumberFormatException e) {
-            throw new SQLException("Value \"" + s + "\" is not valid for this column type");
-        } catch (SQLException e) {
-            ps.setObject(idx, s); // driver didn't support typed conversion; let the DB coerce
+        } catch (IllegalArgumentException e) { // NumberFormatException is a subclass
+            throw new SQLException("Value \"" + s + "\" is not valid for this column type"
+                    + (sqlType.intValue() == Types.DATE || sqlType.intValue() == Types.TIMESTAMP
+                       ? " (use yyyy-mm-dd or yyyy-mm-dd hh:mm:ss)" : ""));
         }
     }
 

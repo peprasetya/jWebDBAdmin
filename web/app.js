@@ -962,7 +962,7 @@ function editCell(td, tr, current, ci, res, pkIdx) {
 
 /* ================= CSV download (full result, no row limit) ================= */
 
-$('#csvBtn').onclick = async () => {
+async function downloadResult(kind) {
   const ta = $('#sql');
   let sql = ta.selectionStart !== ta.selectionEnd
     ? ta.value.slice(ta.selectionStart, ta.selectionEnd)
@@ -970,9 +970,10 @@ $('#csvBtn').onclick = async () => {
   if (!sql.trim()) { status('Nothing to download', 'err'); return; }
   if (!currentDb) { status('Select a database first', 'err'); return; }
   sql = substituteParams(sql);
-  status('Preparing CSV…');
+  const label = kind.toUpperCase();
+  status('Preparing ' + label + '…');
   try {
-    const r = await fetch(appUrl('api/csv'), { method: 'POST', body: JSON.stringify({ databaseId: currentDb, sql }) });
+    const r = await fetch(appUrl('api/' + kind), { method: 'POST', body: JSON.stringify({ databaseId: currentDb, sql }) });
     const ct = r.headers.get('Content-Type') || '';
     if (!r.ok || ct.includes('json')) {
       const j = await r.json();
@@ -981,15 +982,17 @@ $('#csvBtn').onclick = async () => {
     const blob = await r.blob();
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = currentDb + '.csv';
+    a.download = currentDb + '.' + kind;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 30000);
-    status('CSV downloaded (' + (blob.size / 1024).toFixed(1) + ' KB, all rows)', 'ok');
+    status(label + ' downloaded (' + (blob.size / 1024).toFixed(1) + ' KB, all rows)', 'ok');
     loadHistory();
   } catch (e) {
-    status('CSV: ' + e.message, 'err');
+    status(label + ': ' + e.message, 'err');
   }
-};
+}
+$('#csvBtn').onclick = () => downloadResult('csv');
+$('#xlsxBtn').onclick = () => downloadResult('xlsx');
 
 /* ================= AI assistant ================= */
 

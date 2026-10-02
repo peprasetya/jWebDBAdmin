@@ -86,7 +86,8 @@ public final class Core {
 
             if (path.equals("/api/metadata")) return metadata(sess, query.get("db"));
             if (path.equals("/api/query")) return query(user, sess, b);
-            if (path.equals("/api/csv")) return csv(user, sess, b);
+            if (path.equals("/api/csv")) return csv(user, sess, b, false);
+            if (path.equals("/api/xlsx")) return csv(user, sess, b, true);
             if (path.equals("/api/row/update")) return rowUpdate(sess, b);
             if (path.equals("/api/ai/chat")) return aiChat(sess, b);
 
@@ -300,7 +301,7 @@ public final class Core {
     }
 
     /** Full CSV export: display is capped at maxrows, but this streams every row. */
-    private static Resp csv(String user, Sess sess, Map<String, Object> b) throws SQLException {
+    private static Resp csv(String user, Sess sess, Map<String, Object> b, final boolean xlsx) throws SQLException {
         String databaseId = req(Json.str(b.get("databaseId"), ""), "databaseId");
         String sql = req(Json.str(b.get("sql"), ""), "sql");
         List<String> stmts = Db.split(sql);
@@ -318,11 +319,11 @@ public final class Core {
             System.err.println("Warning: history not saved: " + e.getMessage());
         }
         Resp r = new Resp();
-        r.type = "text/csv; charset=utf-8";
-        r.headers.put("Content-Disposition", "attachment; filename=" + databaseId.replaceAll("[^\\w.-]", "_") + ".csv");
+        r.type = xlsx ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "text/csv; charset=utf-8";
+        r.headers.put("Content-Disposition", "attachment; filename=" + databaseId.replaceAll("[^\\w.-]", "_") + (xlsx ? ".xlsx" : ".csv"));
         r.writer = new BodyWriter() {
             public void write(java.io.OutputStream os) throws java.io.IOException {
-                Db.writeCsv(c, one, os);
+                if (xlsx) Xlsx.write(c, one, os); else Db.writeCsv(c, one, os);
             }
         };
         return r;
