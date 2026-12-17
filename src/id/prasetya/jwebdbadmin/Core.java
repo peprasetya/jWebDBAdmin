@@ -63,10 +63,18 @@ public final class Core {
      * @param baseUrl scheme://host[:port] + context path, no trailing slash
      */
     public static Resp handle(String method, String path, Map<String, String> query, String body,
-            Sess sess, String baseUrl) {
+            Sess sess, String baseUrl, String contentType) {
         try {
             if (path.equals("/auth")) return auth(query, sess, baseUrl);
             if (!path.startsWith("/api/")) return Resp.error(404, "Not found");
+            // CSRF: changes only by POST with an application/json body. Browsers send that
+            // cross-site only after a CORS preflight, which this app never answers.
+            if ("POST".equals(method)) {
+                if (contentType == null || !contentType.toLowerCase().startsWith("application/json"))
+                    return Resp.error(415, "Content-Type must be application/json");
+            } else if (!READ_PATHS.contains(path)) {
+                return Resp.error(405, "Use POST");
+            }
 
             String user = (String) sess.attr(USERKEY);
             if (path.equals("/api/state")) return state(user, sess);
@@ -116,6 +124,9 @@ public final class Core {
             return Resp.error(400, msg);
         }
     }
+
+    private static final java.util.Set<String> READ_PATHS = new java.util.HashSet<String>(java.util.Arrays.asList(
+            "/api/state", "/api/metadata", "/api/favorites", "/api/history", "/api/users", "/api/drivers"));
 
     private static String req(String v, String name) {
         if (v == null || v.trim().length() == 0) throw new IllegalArgumentException("Missing " + name);

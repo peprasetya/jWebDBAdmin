@@ -21,8 +21,10 @@ let favorites = [];
 let history = [];
 let currentDb = localStorage.getItem('dbadmin.db') || '';
 
+const JSON_HDR = { 'Content-Type': 'application/json' };
+
 async function api(path, body) {
-  const r = await fetch(appUrl(path), body ? { method: 'POST', body: JSON.stringify(body) } : {});
+  const r = await fetch(appUrl(path), body ? { method: 'POST', headers: JSON_HDR, body: JSON.stringify(body) } : {});
   let j;
   try { j = await r.json(); } catch (e) { throw new Error('Server error (' + r.status + ')'); }
   if (j && j.error) throw new Error(j.error);
@@ -973,7 +975,7 @@ async function downloadResult(kind) {
   const label = kind.toUpperCase();
   status('Preparing ' + label + '…');
   try {
-    const r = await fetch(appUrl('api/' + kind), { method: 'POST', body: JSON.stringify({ databaseId: currentDb, sql }) });
+    const r = await fetch(appUrl('api/' + kind), { method: 'POST', headers: JSON_HDR, body: JSON.stringify({ databaseId: currentDb, sql }) });
     const ct = r.headers.get('Content-Type') || '';
     if (!r.ok || ct.includes('json')) {
       const j = await r.json();
@@ -1103,7 +1105,7 @@ async function sendAi(autoText) {
   try {
     const resp = await fetch(appUrl('api/ai/chat'), {
       method: 'POST',
-      headers: { 'Accept': 'text/event-stream' },
+      headers: { 'Accept': 'text/event-stream', 'Content-Type': 'application/json' },
       body: JSON.stringify({
         databaseId: currentDb,
         messages: aiMessages,

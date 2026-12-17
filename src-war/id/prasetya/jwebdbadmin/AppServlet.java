@@ -67,7 +67,7 @@ public class AppServlet extends HttpServlet {
         boolean dfl = (scheme.equals("http") && port == 80) || (scheme.equals("https") && port == 443);
         String baseUrl = scheme + "://" + request.getServerName() + (dfl ? "" : ":" + port) + request.getContextPath();
 
-        Core.Resp resp = Core.handle(method, path, query, body, sess, baseUrl);
+        Core.Resp resp = Core.handle(method, path, query, body, sess, baseUrl, request.getContentType());
         if (resp.redirect != null) {
             response.sendRedirect(resp.redirect);
             return;

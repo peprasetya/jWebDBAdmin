@@ -76,7 +76,7 @@ public final class Standalone {
             sid = Core.randomId(32);
             s = new SessImpl();
             SESSIONS.put(sid, s);
-            ex.getResponseHeaders().add("Set-Cookie", "DBADMINSESSION=" + sid + "; Path=/; HttpOnly");
+            ex.getResponseHeaders().add("Set-Cookie", "DBADMINSESSION=" + sid + "; Path=/; HttpOnly; SameSite=Lax");
         }
         s.touched = now;
         return s;
@@ -120,7 +120,8 @@ public final class Standalone {
         String hostHdr = ex.getRequestHeaders().getFirst("Host");
         String baseUrl = "http://" + (hostHdr != null ? hostHdr : "localhost");
 
-        Core.Resp r = Core.handle(ex.getRequestMethod(), path, query, body, sess, baseUrl);
+        Core.Resp r = Core.handle(ex.getRequestMethod(), path, query, body, sess, baseUrl,
+                ex.getRequestHeaders().getFirst("Content-Type"));
         if (r.redirect != null) {
             ex.getResponseHeaders().set("Location", r.redirect);
             ex.sendResponseHeaders(302, -1);
