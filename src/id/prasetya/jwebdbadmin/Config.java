@@ -125,6 +125,10 @@ public final class Config {
                     + "# file-based sqlite/h2/hsqldb/derby, which can read files on this server)" + nl
                     + "#jdbc.allow=jdbc:mysql:,jdbc:mariadb:,jdbc:postgresql:" + nl
                     + nl
+                    + "# key for encrypting saved database passwords (unset = derived from openid.secret);" + nl
+                    + "# changing it makes saved passwords unreadable, so users enter them again" + nl
+                    + "#passwordkey=" + nl
+                    + nl
                     + "# --- behavior ---" + nl
                     + "allowDestructiveQuery=false" + nl
                     + "# display limit for the web grid; the CSV download always exports ALL rows" + nl

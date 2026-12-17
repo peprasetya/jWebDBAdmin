@@ -170,25 +170,53 @@ public final class Store {
         ps.setString(2, databaseId);
         ps.setString(3, login);
         ResultSet rs = ps.executeQuery();
-        String out = rs.next() ? rs.getString(1) : null;
+        String stored = rs.next() ? rs.getString(1) : null;
         rs.close();
+        ps.close();
+        String out = Secret.decrypt(stored);
+        if (stored != null && out != null && !Secret.isEncrypted(stored)) {
+            String enc = Secret.encrypt(out); // upgrade an old plaintext row in place
+            if (Secret.isEncrypted(enc)) {
+                PreparedStatement up = c.prepareStatement(
+                        "Update DBUSERS Set PASSWORD=? Where USERNAME=? And DATABASEID=? And LOGIN=?");
+                up.setString(1, enc);
+                up.setString(2, username);
+                up.setString(3, databaseId);
+                up.setString(4, login);
+                up.executeUpdate();
+                up.close();
+            }
+        }
+        return out;
+    }
+
+    static boolean loginExists(Connection c, String username, String databaseId, String login) throws SQLException {
+        PreparedStatement ps = c.prepareStatement(
+                "Select LOGIN From DBUSERS Where USERNAME=? And DATABASEID=? And LOGIN=?");
+        ps.setString(1, username);
+        ps.setString(2, databaseId);
+        ps.setString(3, login);
+        ResultSet rs = ps.executeQuery();
+        boolean out = rs.next();
+        rs.close();
+        ps.close();
         return out;
     }
 
     static void saveLogin(Connection c, String username, String databaseId, String login, String password)
             throws SQLException {
-        if (loginPassword(c, username, databaseId, login) == null) {
+        if (!loginExists(c, username, databaseId, login)) {
             PreparedStatement ps = c.prepareStatement(
                     "Insert Into DBUSERS (USERNAME,DATABASEID,LOGIN,PASSWORD) Values (?,?,?,?)");
             ps.setString(1, username);
             ps.setString(2, databaseId);
             ps.setString(3, login);
-            ps.setString(4, password);
+            ps.setString(4, Secret.encrypt(password));
             ps.executeUpdate();
         } else {
             PreparedStatement ps = c.prepareStatement(
                     "Update DBUSERS Set PASSWORD=? Where USERNAME=? And DATABASEID=? And LOGIN=?");
-            ps.setString(1, password);
+            ps.setString(1, Secret.encrypt(password));
             ps.setString(2, username);
             ps.setString(3, databaseId);
             ps.setString(4, login);

@@ -89,6 +89,9 @@ setup. Login always goes through Google OpenID — there is no bypass account.
 - **JDBC URL guard**: users can't open the admin database, file-based drivers
   (sqlite/h2/hsqldb/derby) or driver options that load classes or local files;
   `jdbc.allow=` (comma-separated prefixes) restricts URLs further.
+- **Saved passwords encrypted** (AES-GCM) in DBUSERS with a key from
+  `passwordkey=` (or derived from `openid.secret`); old plaintext rows are
+  encrypted the next time they are used.
 - Multiple statements separated by `;`, run-selection, Ctrl+Enter.
 - Light/dark follows the OS automatically; dark mode is neutral black/gray.
 - Responsive: works on mobile (slide-out sidebar).
