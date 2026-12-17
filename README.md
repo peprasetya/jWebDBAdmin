@@ -84,6 +84,8 @@ setup. Login always goes through Google OpenID — there is no bypass account.
   executed — it becomes a "Send to SQL editor" suggestion button.
 - **Destructive guard**: DELETE/DROP/TRUNCATE blocked unless
   `allowDestructiveQuery=true` — config-only, enforced server-side.
+- **Administrators**: only usernames listed in `admins=` (comma-separated)
+  can list, add or remove users and JDBC drivers in Settings.
 - Multiple statements separated by `;`, run-selection, Ctrl+Enter.
 - Light/dark follows the OS automatically; dark mode is neutral black/gray.
 - Responsive: works on mobile (slide-out sidebar).

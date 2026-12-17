@@ -118,6 +118,9 @@ public final class Config {
                     + "password=change-me" + nl
                     + "testsyntax=select 1" + nl
                     + nl
+                    + "# usernames (USERS.USERNAME) allowed to manage users and JDBC drivers, comma-separated" + nl
+                    + "admins=" + nl
+                    + nl
                     + "# --- behavior ---" + nl
                     + "allowDestructiveQuery=false" + nl
                     + "# display limit for the web grid; the CSV download always exports ALL rows" + nl
@@ -178,6 +181,14 @@ public final class Config {
             }
         }
         return adminConn;
+    }
+
+    /** Usernames listed in admins= (comma-separated) may manage users and JDBC drivers. */
+    static boolean isAdmin(String user) {
+        String a = get("admins", null);
+        if (a == null || user == null) return false;
+        for (String s : a.split(",")) if (s.trim().equals(user)) return true;
+        return false;
     }
 
     /** Old semantics: destructive queries forbidden unless allowDestructiveQuery=true (config only). */

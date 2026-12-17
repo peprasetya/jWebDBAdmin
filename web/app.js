@@ -1189,7 +1189,8 @@ $('#settingsBtn').onclick = async () => {
   $('#sDestructiveInfo').textContent = 'Destructive queries (DELETE, DROP, TRUNCATE): '
     + (state.forbidDestructive ? 'BLOCKED' : 'allowed')
     + ' — configured with allowDestructiveQuery in database.properties, next to the database, AI and OpenID settings.';
-  await Promise.all([loadUsers(), loadDrivers()]);
+  $('#adminSection').hidden = !state.admin;
+  if (state.admin) await Promise.all([loadUsers(), loadDrivers()]);
   $('#settingsDialog').showModal();
 };
 $('#sCloseBtn').onclick = () => $('#settingsDialog').close();

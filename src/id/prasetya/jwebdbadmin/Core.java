@@ -99,6 +99,9 @@ public final class Core {
             if (path.equals("/api/history")) return Resp.json(map("history",
                     Store.history(Config.admin(), user, req(query.get("db"), "db"))));
 
+            if ((path.startsWith("/api/user") || path.startsWith("/api/driver")) && !Config.isAdmin(user))
+                return Resp.error(403, "Only administrators (admins= in the configuration) can manage users and drivers");
+
             if (path.equals("/api/users")) return Resp.json(map("users", Store.users(Config.admin())));
             if (path.equals("/api/user/save")) return userSave(b);
             if (path.equals("/api/user/delete")) return userDelete(b);
@@ -129,6 +132,7 @@ public final class Core {
         }
         out.put("auth", Boolean.TRUE);
         out.put("user", user);
+        out.put("admin", Boolean.valueOf(Config.isAdmin(user)));
         out.put("forbidDestructive", Boolean.valueOf(Config.isForbidDestructive()));
         out.put("ai", map("enabled", Boolean.valueOf(Ai.enabled()),
                 "model", Ai.enabled() ? Config.aiModel() : ""));
