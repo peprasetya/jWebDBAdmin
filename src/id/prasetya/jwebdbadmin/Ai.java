@@ -102,7 +102,7 @@ public final class Ai {
                         sse.event("run", Core.map("sql", sql));
                         Map<String, Object> runInfo;
                         try {
-                            List<Object> results = Db.execute(target, sql, Config.maxRows(), true);
+                            List<Object> results = runReadOnly(target, sql);
                             StringBuilder b = new StringBuilder();
                             for (Object r : results)
                                 b.append(Db.csvOfResult(Json.obj(r), TOOL_CSV_MAX_CHARS / results.size())).append("\r\n");
@@ -132,9 +132,39 @@ public final class Ai {
         }
     }
 
+    /** Words or forms that can write even after a SELECT/WITH/EXPLAIN/PRAGMA first word. */
+    private static final java.util.regex.Pattern WRITES = java.util.regex.Pattern.compile(
+            "\\b(insert|update|delete|merge|upsert|truncate|drop|alter|create|grant|revoke|call|exec|execute|copy|load|lock|into|analyze|vacuum|attach|detach)\\b"
+                    + "|#|=", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /**
+     * Runs the model's query inside a read-only transaction that is always rolled
+     * back, so a statement that slips past isReadOnly() still cannot change data.
+     */
+    static List<Object> runReadOnly(Connection c, String sql) throws java.sql.SQLException {
+        boolean autoCommit = c.getAutoCommit();
+        boolean readOnly = c.isReadOnly();
+        try {
+            c.setAutoCommit(false);
+            try { c.setReadOnly(true); } catch (java.sql.SQLException ignore) {} // e.g. SQLite after open
+            return Db.execute(c, sql, Config.maxRows(), true);
+        } finally {
+            try { c.rollback(); } catch (java.sql.SQLException ignore) {}
+            try { c.setReadOnly(readOnly); } catch (java.sql.SQLException ignore) {}
+            try { c.setAutoCommit(autoCommit); } catch (java.sql.SQLException ignore) {}
+        }
+    }
+
     static boolean isReadOnly(String sql) {
         for (String one : Db.split(sql)) {
             String w = Db.firstWord(one);
+            String rest = Db.stripComments(one).trim().replaceFirst("(?i)^[a-z]+", "");
+            // after the first word: no write keywords, INTO (OUTFILE / SELECT INTO), EXPLAIN ANALYZE,
+            // MySQL # comments, or PRAGMA x=y; '=' is only refused for PRAGMA (WHERE needs it).
+            java.util.regex.Matcher m = WRITES.matcher(rest);
+            while (m.find()) {
+                if (!m.group().equals("=") || w.equals("pragma")) return false;
+            }
             if (!Arrays.asList("select", "show", "describe", "desc", "explain", "with", "pragma").contains(w))
                 return false;
         }
