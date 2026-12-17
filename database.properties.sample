@@ -16,6 +16,10 @@ testsyntax=Select sysdate()
 # usernames (USERS.USERNAME) allowed to manage users and JDBC drivers, comma-separated
 admins=
 
+# JDBC URL prefixes users may connect to, comma-separated (unset = any except
+# file-based sqlite/h2/hsqldb/derby, which can read files on this server)
+#jdbc.allow=jdbc:mysql:,jdbc:mariadb:,jdbc:postgresql:
+
 # --- behavior ---
 allowDestructiveQuery=false
 # display limit for the web grid; the CSV download always exports ALL rows

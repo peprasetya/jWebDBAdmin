@@ -86,6 +86,9 @@ setup. Login always goes through Google OpenID — there is no bypass account.
   `allowDestructiveQuery=true` — config-only, enforced server-side.
 - **Administrators**: only usernames listed in `admins=` (comma-separated)
   can list, add or remove users and JDBC drivers in Settings.
+- **JDBC URL guard**: users can't open the admin database, file-based drivers
+  (sqlite/h2/hsqldb/derby) or driver options that load classes or local files;
+  `jdbc.allow=` (comma-separated prefixes) restricts URLs further.
 - Multiple statements separated by `;`, run-selection, Ctrl+Enter.
 - Light/dark follows the OS automatically; dark mode is neutral black/gray.
 - Responsive: works on mobile (slide-out sidebar).

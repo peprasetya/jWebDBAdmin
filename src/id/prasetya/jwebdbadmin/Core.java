@@ -225,6 +225,7 @@ public final class Core {
             usePassword = stored == null ? "" : stored;
         }
 
+        checkJdbcUrl(useUrl);
         Connection old = (Connection) sess.attr("conn:" + databaseId);
         if (old != null) try { old.close(); } catch (Exception ignore) {}
         Connection target = DriverManager.getConnection(useUrl, useLogin, usePassword);
@@ -237,6 +238,37 @@ public final class Core {
                 + target.getMetaData().getDatabaseProductVersion(); } catch (Exception ignore) {}
         return Resp.json(map("ok", Boolean.TRUE, "product", product,
                 "message", useLogin + "@" + databaseId + " connected"));
+    }
+
+    private static final String[] FILE_DRIVERS = { "jdbc:sqlite:", "jdbc:h2:", "jdbc:hsqldb:", "jdbc:derby:" };
+    /** Driver options that load classes, deserialize, read local files or write logs on this server. */
+    private static final String[] BAD_OPTIONS = { "socketfactory", "sslfactory", "sslhostnameverifier",
+            "sslpasswordcallback", "authenticationpluginclassname", "autodeserialize", "queryinterceptors",
+            "statementinterceptors", "exceptioninterceptors", "connectionlifecycleinterceptors",
+            "allowloadlocalinfile", "allowurlinlocalinfile", "loggerfile" };
+
+    /**
+     * Users type JDBC URLs, and the server opens them. Refuse the admin database,
+     * file-based drivers (unless jdbc.allow lists them) and dangerous driver options.
+     * jdbc.allow (comma-separated URL prefixes) limits URLs to those prefixes.
+     */
+    static void checkJdbcUrl(String url) throws SQLException {
+        String lower = url.trim().toLowerCase();
+        String adminUrl = Config.get("jdbcurl", null);
+        if (adminUrl != null && lower.equals(adminUrl.toLowerCase()))
+            throw new SQLException("The admin database can't be opened here");
+        String allow = Config.get("jdbc.allow", null);
+        if (allow != null) {
+            boolean ok = false;
+            for (String p : allow.split(",")) if (p.trim().length() > 0 && lower.startsWith(p.trim().toLowerCase())) ok = true;
+            if (!ok) throw new SQLException("This JDBC URL is not allowed (see jdbc.allow in the configuration)");
+        } else {
+            for (String p : FILE_DRIVERS)
+                if (lower.startsWith(p))
+                    throw new SQLException(p + " URLs open files on the server; list the prefix in jdbc.allow to permit them");
+        }
+        for (String bad : BAD_OPTIONS)
+            if (lower.contains(bad)) throw new SQLException("JDBC URL option not allowed: " + bad);
     }
 
     private static Resp dbDisconnect(Sess sess, Map<String, Object> b) {

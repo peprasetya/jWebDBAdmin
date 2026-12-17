@@ -121,6 +121,10 @@ public final class Config {
                     + "# usernames (USERS.USERNAME) allowed to manage users and JDBC drivers, comma-separated" + nl
                     + "admins=" + nl
                     + nl
+                    + "# JDBC URL prefixes users may connect to, comma-separated (unset = any except" + nl
+                    + "# file-based sqlite/h2/hsqldb/derby, which can read files on this server)" + nl
+                    + "#jdbc.allow=jdbc:mysql:,jdbc:mariadb:,jdbc:postgresql:" + nl
+                    + nl
                     + "# --- behavior ---" + nl
                     + "allowDestructiveQuery=false" + nl
                     + "# display limit for the web grid; the CSV download always exports ALL rows" + nl
