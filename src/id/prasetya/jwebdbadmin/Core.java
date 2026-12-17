@@ -206,10 +206,23 @@ public final class Core {
         String newPassword = Json.str(b.get("newPassword"), "");
         Connection admin = Config.admin();
 
+        // Same visibility rule as state(): the creator's own databases, or shared + enabled ones.
+        Map<String, Object> d = null;
+        for (Object o : Store.databases(admin))
+            if (databaseId.equals(Json.obj(o).get("id"))) d = Json.obj(o);
+        if (d == null) throw new SQLException("Unknown database " + databaseId);
+        boolean mine = user.equals(Json.str(d.get("creator"), ""));
+        if (!mine && !(Json.bool(d.get("shared"), false) && Json.bool(d.get("enabled"), false)))
+            throw new SQLException("Database " + databaseId + " is not shared with you");
+
         String useUrl = url;
         if (newUrl.length() > 0) {
             useUrl = newUrl;
-            if (!Store.urlExists(admin, databaseId, newUrl)) Store.addUrl(admin, databaseId, newUrl, user);
+            // Only the creator adds URLs to the shared list: otherwise anyone could plant a URL
+            // pointing at their own server and collect the next user's password.
+            if (mine && !Store.urlExists(admin, databaseId, newUrl)) Store.addUrl(admin, databaseId, newUrl, user);
+        } else if (useUrl.length() > 0 && !Store.urlExists(admin, databaseId, useUrl)) {
+            throw new SQLException("Unknown URL for " + databaseId);
         }
         if (useUrl.length() == 0) throw new SQLException("No URL selected");
 
