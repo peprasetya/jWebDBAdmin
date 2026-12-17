@@ -309,9 +309,13 @@ function applyLink() {
     if (f) loadFavorite(f);
     else status('Favorite not found — it may have been deleted', 'err');
   } else if (l.table) {
-    $('#sql').value = 'SELECT * FROM ' + l.table;
+    // Run only a table the schema really has: a crafted link (#table=x;UPDATE ...)
+    // must never execute SQL by itself.
+    const t = meta && meta.tables.find(x => x.name === l.table);
+    $('#sql').value = 'SELECT * FROM ' + (t ? t.name : l.table);
     onEditorChanged();
-    runQuery();
+    if (t) runQuery();
+    else status('Table not found — review the query and press Run', 'err');
   } else if (l.sql) {
     $('#sql').value = l.sql;
     onEditorChanged();
