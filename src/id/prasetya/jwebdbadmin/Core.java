@@ -107,12 +107,16 @@ public final class Core {
             if (path.equals("/api/history")) return Resp.json(map("history",
                     Store.history(Config.admin(), user, req(query.get("db"), "db"))));
 
-            if ((path.startsWith("/api/user") || path.startsWith("/api/driver")) && !Config.isAdmin(user))
-                return Resp.error(403, "Only administrators (admins= in the configuration) can manage users and drivers");
+            if ((path.startsWith("/api/user") || path.startsWith("/api/driver")) && !Store.isAdmin(Config.admin(), user))
+                return Resp.error(403, "Only administrators can manage users and drivers");
 
             if (path.equals("/api/users")) return Resp.json(map("users", Store.users(Config.admin())));
             if (path.equals("/api/user/save")) return userSave(b);
             if (path.equals("/api/user/delete")) return userDelete(b);
+            if (path.equals("/api/user/admin")) {
+                Store.setAdmin(Config.admin(), req(Json.str(b.get("google"), ""), "google"), Json.bool(b.get("admin"), false));
+                return Resp.json(map("ok", Boolean.TRUE));
+            }
 
             if (path.equals("/api/drivers")) return Resp.json(map("drivers", Store.drivers(Config.admin())));
             if (path.equals("/api/driver/save")) return driverSave(b);
@@ -143,7 +147,7 @@ public final class Core {
         }
         out.put("auth", Boolean.TRUE);
         out.put("user", user);
-        out.put("admin", Boolean.valueOf(Config.isAdmin(user)));
+        out.put("admin", Boolean.valueOf(Store.isAdmin(Config.admin(), user)));
         out.put("forbidDestructive", Boolean.valueOf(Config.isForbidDestructive()));
         out.put("ai", map("enabled", Boolean.valueOf(Ai.enabled()),
                 "model", Ai.enabled() ? Config.aiModel() : ""));
@@ -509,6 +513,7 @@ public final class Core {
                                     new String(Base64.getUrlDecoder().decode(parts[1]), "UTF-8")));
                             String email = Json.str(claims.get("email"), "");
                             String username = Store.userByGoogle(Config.admin(), email);
+                            if (username == null) username = Store.claimFirstUser(Config.admin(), email);
                             if (username != null) {
                                 sess.attr(USERKEY, username);
                                 message = "check";

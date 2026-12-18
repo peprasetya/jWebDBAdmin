@@ -29,11 +29,120 @@ public final class Store {
 
     static List<Object> users(Connection c) throws SQLException {
         List<Object> out = new ArrayList<Object>();
-        PreparedStatement ps = c.prepareStatement("Select GOOGLE,USERNAME From USERS");
+        PreparedStatement ps = c.prepareStatement("Select GOOGLE,USERNAME,ISADMIN From USERS");
         ResultSet rs = ps.executeQuery();
-        while (rs.next()) out.add(row(new String[] { "google", "username" }, rs.getString(1), rs.getString(2)));
+        while (rs.next()) out.add(row(new String[] { "google", "username", "admin" },
+                rs.getString(1), rs.getString(2), Boolean.valueOf(rs.getInt(3) == 1)));
         rs.close();
+        ps.close();
         return out;
+    }
+
+    // ---------- admin role (USERS.ISADMIN, added to older databases on first start) ----------
+
+    private static int count(Connection c, String sql) throws SQLException {
+        PreparedStatement ps = c.prepareStatement(sql);
+        ResultSet rs = ps.executeQuery();
+        int n = rs.next() ? rs.getInt(1) : 0;
+        rs.close();
+        ps.close();
+        return n;
+    }
+
+    /**
+     * Adds USERS.ISADMIN when missing. If users exist but none is admin (a database
+     * from the old DBAdmin), the first recorded user becomes admin: the one with the
+     * earliest HISTORY entry, else the first USERS row.
+     */
+    static synchronized void ensureAdmin(Connection c) throws SQLException {
+        try {
+            count(c, "Select Count(*) From USERS Where ISADMIN=1");
+        } catch (SQLException missing) {
+            PreparedStatement ps = c.prepareStatement("Alter Table USERS Add ISADMIN INTEGER NOT NULL DEFAULT 0");
+            ps.executeUpdate();
+            ps.close();
+        }
+        if (count(c, "Select Count(*) From USERS Where ISADMIN=1") > 0) return;
+        String first = null;
+        PreparedStatement ps = c.prepareStatement(
+                "Select H.USERNAME From HISTORY H, USERS U Where U.USERNAME=H.USERNAME Order By H.EXECTIME");
+        try {
+            ResultSet rs = ps.executeQuery();
+            if (rs.next()) first = rs.getString(1);
+            rs.close();
+        } catch (SQLException ignore) {
+        } finally {
+            ps.close();
+        }
+        if (first == null) {
+            ps = c.prepareStatement("Select USERNAME From USERS");
+            ResultSet rs = ps.executeQuery();
+            if (rs.next()) first = rs.getString(1);
+            rs.close();
+            ps.close();
+        }
+        if (first == null) return; // fresh install: the first login becomes admin
+        setAdminByUsername(c, first, true);
+        System.out.println("jWebDBAdmin: no administrator yet, made " + first + " admin");
+    }
+
+    private static void setAdminByUsername(Connection c, String username, boolean admin) throws SQLException {
+        PreparedStatement ps = c.prepareStatement("Update USERS Set ISADMIN=? Where USERNAME=?");
+        ps.setInt(1, admin ? 1 : 0);
+        ps.setString(2, username);
+        ps.executeUpdate();
+        ps.close();
+    }
+
+    static boolean isAdmin(Connection c, String username) throws SQLException {
+        PreparedStatement ps = c.prepareStatement("Select ISADMIN From USERS Where USERNAME=?");
+        ps.setString(1, username);
+        ResultSet rs = ps.executeQuery();
+        boolean out = false;
+        while (rs.next()) if (rs.getInt(1) == 1) out = true;
+        rs.close();
+        ps.close();
+        return out;
+    }
+
+    static int adminCount(Connection c) throws SQLException {
+        return count(c, "Select Count(*) From USERS Where ISADMIN=1");
+    }
+
+    /** Sets the admin flag by Google email; refuses to remove the last administrator. */
+    static synchronized void setAdmin(Connection c, String google, boolean admin) throws SQLException {
+        if (!admin) {
+            PreparedStatement ps = c.prepareStatement("Select ISADMIN From USERS Where GOOGLE=?");
+            ps.setString(1, google);
+            ResultSet rs = ps.executeQuery();
+            boolean was = rs.next() && rs.getInt(1) == 1;
+            rs.close();
+            ps.close();
+            if (was && adminCount(c) <= 1) throw new SQLException("There must be at least one administrator");
+        }
+        PreparedStatement ps = c.prepareStatement("Update USERS Set ISADMIN=? Where GOOGLE=?");
+        ps.setInt(1, admin ? 1 : 0);
+        ps.setString(2, google);
+        ps.executeUpdate();
+        ps.close();
+    }
+
+    /**
+     * Fresh install: when USERS is empty, the first Google account to log in is
+     * registered (username = the part of the email before @) and made admin.
+     * Returns the username, or null when users already exist.
+     */
+    static synchronized String claimFirstUser(Connection c, String google) throws SQLException {
+        if (google == null || google.trim().isEmpty()) return null;
+        if (count(c, "Select Count(*) From USERS") > 0) return null;
+        String username = google.contains("@") ? google.substring(0, google.indexOf('@')) : google;
+        if (username.length() > 64) username = username.substring(0, 64);
+        PreparedStatement ps = c.prepareStatement("Insert Into USERS (GOOGLE,USERNAME,ISADMIN) Values (?,?,1)");
+        ps.setString(1, google);
+        ps.setString(2, username);
+        ps.executeUpdate();
+        ps.close();
+        return username;
     }
 
     static String userByGoogle(Connection c, String google) throws SQLException {
@@ -52,7 +161,8 @@ public final class Store {
         ps.executeUpdate();
     }
 
-    static void deleteUser(Connection c, String google) throws SQLException {
+    static synchronized void deleteUser(Connection c, String google) throws SQLException {
+        setAdmin(c, google, false); // refuses to delete the last administrator
         PreparedStatement ps = c.prepareStatement("Delete From USERS Where GOOGLE=?");
         ps.setString(1, google);
         ps.executeUpdate();

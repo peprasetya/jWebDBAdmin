@@ -1209,11 +1209,19 @@ async function loadUsers() {
     for (const u of users) {
       const li = el('li');
       li.appendChild(el('span', 'grow', u.username + ' — ' + u.google));
+      const adm = el('button', '', u.admin ? 'admin ✓' : 'make admin');
+      adm.title = u.admin ? 'Remove admin rights' : 'Let this user manage users and drivers';
+      adm.onclick = async () => {
+        try { await api('api/user/admin', { google: u.google, admin: !u.admin }); }
+        catch (e) { alert(e.message); }
+        await loadUsers();
+      };
+      li.appendChild(adm);
       const del = el('button', '', '✕');
       del.title = 'Delete';
       del.onclick = async () => {
         if (!confirm('Delete user ' + u.username + '?')) return;
-        await api('api/user/delete', { google: u.google });
+        try { await api('api/user/delete', { google: u.google }); } catch (e) { alert(e.message); }
         await loadUsers();
       };
       li.appendChild(del);

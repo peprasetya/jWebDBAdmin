@@ -84,8 +84,10 @@ setup. Login always goes through Google OpenID — there is no bypass account.
   executed — it becomes a "Send to SQL editor" suggestion button.
 - **Destructive guard**: DELETE/DROP/TRUNCATE blocked unless
   `allowDestructiveQuery=true` — config-only, enforced server-side.
-- **Administrators**: only usernames listed in `admins=` (comma-separated)
-  can list, add or remove users and JDBC drivers in Settings.
+- **Administrators** (USERS.ISADMIN, added automatically to an existing
+  database) manage users, admins and JDBC drivers in Settings. On a fresh
+  install the first Google account to log in is registered as admin; on an
+  upgraded database the earliest user in HISTORY becomes admin.
 - **JDBC URL guard**: users can't open the admin database, file-based drivers
   (sqlite/h2/hsqldb/derby) or driver options that load classes or local files;
   `jdbc.allow=` (comma-separated prefixes) restricts URLs further.

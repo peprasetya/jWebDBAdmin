@@ -118,9 +118,6 @@ public final class Config {
                     + "password=change-me" + nl
                     + "testsyntax=select 1" + nl
                     + nl
-                    + "# usernames (USERS.USERNAME) allowed to manage users and JDBC drivers, comma-separated" + nl
-                    + "admins=" + nl
-                    + nl
                     + "# JDBC URL prefixes users may connect to, comma-separated (unset = any except" + nl
                     + "# file-based sqlite/h2/hsqldb/derby, which can read files on this server)" + nl
                     + "#jdbc.allow=jdbc:mysql:,jdbc:mariadb:,jdbc:postgresql:" + nl
@@ -187,16 +184,11 @@ public final class Config {
             try { Store.registerDrivers(adminConn); } catch (Exception e) {
                 System.err.println("Warning: DDRIVER registration: " + e.getMessage());
             }
+            try { Store.ensureAdmin(adminConn); } catch (Exception e) {
+                System.err.println("Warning: USERS.ISADMIN setup: " + e.getMessage());
+            }
         }
         return adminConn;
-    }
-
-    /** Usernames listed in admins= (comma-separated) may manage users and JDBC drivers. */
-    static boolean isAdmin(String user) {
-        String a = get("admins", null);
-        if (a == null || user == null) return false;
-        for (String s : a.split(",")) if (s.trim().equals(user)) return true;
-        return false;
     }
 
     /** Old semantics: destructive queries forbidden unless allowDestructiveQuery=true (config only). */
