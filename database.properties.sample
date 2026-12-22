@@ -3,7 +3,7 @@
 #   1. -Ddbadmin.config=/path/to/file
 #   2. $JWEBDBADMIN_CONFIG environment variable
 #   3. ${catalina.base}/conf/jwebdbadmin.properties      <- recommended for Tomcat
-#   4. ./database.properties                             <- standalone test runner
+#   4. ./database.properties                             <- running on its own
 #   5. classpath /database.properties                    <- legacy bundled WAR
 
 # --- admin database (USERS / DBLIST / DBURL / DBUSERS / DDRIVER / FAVORITES / HISTORY) ---

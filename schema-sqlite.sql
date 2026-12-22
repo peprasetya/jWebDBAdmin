@@ -1,4 +1,4 @@
--- Same schema for a SQLite admin database (used by the standalone test runner).
+-- Same schema for a SQLite admin database (for running on its own).
 CREATE TABLE IF NOT EXISTS USERS (GOOGLE TEXT NOT NULL PRIMARY KEY, USERNAME TEXT NOT NULL, ISADMIN INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS DBLIST (
   ID TEXT NOT NULL PRIMARY KEY, DESCRIPTION TEXT,

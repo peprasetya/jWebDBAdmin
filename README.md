@@ -5,8 +5,9 @@ rewrite of the original 2005 project archived at
 https://sourceforge.net/projects/jwebdbadmin/ (kept there for history only;
 no longer maintained).
 
-A lightweight web SQL client with zero library dependencies — plain Java
-servlets for Tomcat 9, plain HTML/CSS/JS frontend. Drop-in replacement for the
+A lightweight web SQL client with zero library dependencies — plain Java,
+plain HTML/CSS/JS frontend. One `DBAdmin.war` runs on its own with
+`java -jar`, or deploys into Tomcat 9. Drop-in replacement for the
 classic jWebDBAdmin deployment: same admin-database schema (USERS, DBLIST,
 DBURL, DBUSERS, DDRIVER, FAVORITES, HISTORY), same configuration keys, same
 Google OpenID login flow and `/auth` endpoint. Package: `id.prasetya.jwebdbadmin`.
@@ -22,18 +23,62 @@ configuration file (see `database.properties.sample`) is found in this order:
    `${catalina.base}/conf/` (Tomcat), `${jboss.server.config.dir}/` (WildFly),
    `${com.sun.aas.instanceRoot}/config/` (GlassFish/Payara), `${jetty.base}/` (Jetty)
 4. `~/.jwebdbadmin.properties` (user home)
-5. `./database.properties` — standalone test runner
+5. `./database.properties` — running on its own
 6. classpath `/database.properties` — legacy bundled WAR
 
 On first start with no configuration anywhere, the app **creates a commented
 template automatically** — at `${catalina.base}/conf/jwebdbadmin.properties`
-under Tomcat, or `./database.properties` standalone — then logs its location;
+under Tomcat, or `./database.properties` on its own — then logs its location;
 edit it and restart. An existing file is never touched, so upgrades (new WAR
 or synced classes) keep your settings.
 
 `openid.clientid` / `openid.secret` are **required** for login (no built-in
 defaults). Behind a reverse proxy also set `openid.authpoint` to the OAuth
 redirect URI registered in the Google console.
+
+## Run on its own (no Tomcat)
+
+```sh
+./build-war.sh                     # → build/DBAdmin.war
+mkdir -p ~/dbadmin/drivers         # the folder it will run in
+cp build/DBAdmin.war ~/dbadmin/
+cp your-jdbc-driver.jar ~/dbadmin/drivers/
+cd ~/dbadmin
+java -jar DBAdmin.war              # http://127.0.0.1:8080/
+```
+
+- **Options**: `--port <number>` (default 8080, or `$JWEBDBADMIN_PORT`),
+  `--host <address>` (default 127.0.0.1, or `$JWEBDBADMIN_HOST`; `0.0.0.0`
+  accepts other machines), `--version`, `--help`.
+- **JDBC drivers**: the jars in `drivers/`, in the folder it is started in. Java
+  ignores a class path given beside `-jar`. After adding a jar, restart.
+- **Configuration**: found as described above. The first start without one writes
+  `./database.properties`; fill it in and restart. JVM options go before `-jar`:
+  `java -Ddbadmin.config=/etc/dbadmin.properties -jar DBAdmin.war`.
+- **Admin database**: `schema-mysql.sql` / `schema-sqlite.sql` create the tables
+  for a fresh setup. Login always goes through Google OpenID — there is no bypass
+  account.
+- **Address**: the page is at `/`, not `/DBAdmin/`, so the redirect URI to
+  register in the Google console is `http://127.0.0.1:8080/auth`.
+- **https**: the server speaks plain http, so put a proxy in front of it when
+  other machines use it. The proxy should pass on `Host` and set
+  `X-Forwarded-Proto: https`, or set `openid.authpoint`. In nginx:
+
+  ```nginx
+  location / {
+      proxy_pass http://127.0.0.1:8080;
+      proxy_set_header Host $host;
+      proxy_set_header X-Forwarded-Proto $scheme;
+      proxy_read_timeout 1h;       # long queries
+      client_max_body_size 50m;
+  }
+  ```
+
+The server is the one of [Aether.ing](https://aether.ing), without its
+WebSockets: `src/…/server/`, started by the launcher in `src-launcher/`. Sessions
+live in memory: they end after 30 minutes without use, and a restart logs everyone
+out. While developing, `./run.sh [port] [bind-address]` compiles and runs from the
+source folder without building the war.
 
 ## Deploy to Tomcat
 
@@ -46,16 +91,6 @@ cp your.properties $CATALINA_BASE/conf/jwebdbadmin.properties
 Compiled with `--release 8` against `javax.servlet` (Tomcat 9 or older).
 Existing data is used as-is; nothing to migrate. JDBC driver jars go in
 Tomcat's `lib/`; classes listed in DDRIVER are registered at startup.
-
-## Standalone test runner (no Tomcat)
-
-```sh
-./run.sh [port] [bind-address]     # default http://127.0.0.1:8080
-```
-
-Reads `./database.properties`; driver jars go in `drivers/`.
-`schema-sqlite.sql` / `schema-mysql.sql` create the admin tables for a fresh
-setup. Login always goes through Google OpenID — there is no bypass account.
 
 ## Features
 
@@ -100,6 +135,7 @@ setup. Login always goes through Google OpenID — there is no bypass account.
 
 ## Compatibility notes
 
+- **Java**: 8 or newer, on its own and in a container.
 - **Servlet containers**: any `javax.servlet` container running Java 8+ —
   Tomcat 7/8/9, Jetty 9/10, GlassFish 4/5, Payara 5, WildFly ≤ 26, WebSphere
   Liberty (javaee features). It does **not** run on `jakarta.*` containers
