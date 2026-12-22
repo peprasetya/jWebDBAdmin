@@ -188,6 +188,16 @@ public final class Store {
         return username;
     }
 
+    static boolean usernameExists(Connection c, String username) throws SQLException {
+        PreparedStatement ps = c.prepareStatement("Select Count(*) From USERS Where USERNAME=?");
+        ps.setString(1, username);
+        ResultSet rs = ps.executeQuery();
+        boolean out = rs.next() && rs.getInt(1) > 0;
+        rs.close();
+        ps.close();
+        return out;
+    }
+
     static String userByGoogle(Connection c, String google) throws SQLException {
         PreparedStatement ps = c.prepareStatement("Select USERNAME From USERS Where GOOGLE=?");
         ps.setString(1, google);

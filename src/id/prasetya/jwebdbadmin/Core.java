@@ -77,6 +77,10 @@ public final class Core {
             }
 
             String user = (String) sess.attr(USERKEY);
+            if (user != null && user.length() > 0 && !Store.usernameExists(Config.admin(), user)) {
+                sess.invalidate(); // removed by an administrator: log out now, not when the session expires
+                user = null;
+            }
             if (path.equals("/api/state")) return state(user, sess);
             if (user == null || user.length() == 0) return Resp.error(401, "Not logged in");
 
