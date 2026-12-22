@@ -140,6 +140,7 @@ public final class Ai {
     /**
      * Runs the model's query inside a read-only transaction that is always rolled
      * back, so a statement that slips past isReadOnly() still cannot change data.
+     * The connection is the AI request's own (Core.sideConnection), never the user's.
      */
     static List<Object> runReadOnly(Connection c, String sql) throws java.sql.SQLException {
         boolean autoCommit = c.getAutoCommit();

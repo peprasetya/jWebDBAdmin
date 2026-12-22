@@ -395,9 +395,21 @@ public final class Core {
         return r;
     }
 
+    /**
+     * A separate connection with the user's URL and login, for work that must not share
+     * the session's connection: the AI's read-only transactions would otherwise wrap
+     * (and roll back) whatever the user runs at the same moment. The caller closes it.
+     */
+    static Connection sideConnection(Sess sess, String databaseId) throws SQLException {
+        target(sess, databaseId); // the user must be connected to this database
+        String[] info = (String[]) sess.attr("conninfo:" + databaseId);
+        if (info == null) throw new SQLException("Not connected to " + databaseId);
+        return DriverManager.getConnection(info[0], info[1], info[2]);
+    }
+
     private static Resp aiChat(final Sess sess, Map<String, Object> b) throws Exception {
         final String databaseId = req(Json.str(b.get("databaseId"), ""), "databaseId");
-        final Connection target = target(sess, databaseId);
+        final Connection target = sideConnection(sess, databaseId);
         final List<Object> messages = Json.arr(b.get("messages"));
         final String editorSql = Json.str(b.get("editorSql"), "");
         final String resultCsv = Json.str(b.get("resultCsv"), "");
@@ -407,7 +419,11 @@ public final class Core {
         r.headers.put("X-Accel-Buffering", "no"); // stop reverse proxies from buffering the stream
         r.writer = new BodyWriter() {
             public void write(java.io.OutputStream os) throws java.io.IOException {
-                Ai.chatStream(sess, databaseId, target, messages, editorSql, resultCsv, reasoning, os);
+                try {
+                    Ai.chatStream(sess, databaseId, target, messages, editorSql, resultCsv, reasoning, os);
+                } finally {
+                    try { target.close(); } catch (Exception ignore) {}
+                }
             }
         };
         return r;
