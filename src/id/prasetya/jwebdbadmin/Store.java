@@ -563,8 +563,12 @@ public final class Store {
         return out;
     }
 
+    private static long lastExecTime = 0;
+
     static synchronized long addHistory(Connection c, String databaseId, String username, String sql) throws SQLException {
-        long execTime = System.currentTimeMillis();
+        // EXECTIME is part of the key: two runs in the same millisecond must not collide.
+        long execTime = Math.max(System.currentTimeMillis(), lastExecTime + 1);
+        lastExecTime = execTime;
         PreparedStatement ps = c.prepareStatement(
                 "Insert Into HISTORY (EXECTIME,DATABASEID,USERNAME,SQLCOMMAND,EXECCOUNT,LASTEXEC) Values (?,?,?,?,1,?)");
         ps.setLong(1, execTime);
