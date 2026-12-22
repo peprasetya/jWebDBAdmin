@@ -148,6 +148,8 @@ public final class Core {
         out.put("auth", Boolean.TRUE);
         out.put("user", user);
         out.put("admin", Boolean.valueOf(Store.isAdmin(Config.admin(), user)));
+        String setup = Store.adminSetupProblem(Config.admin());
+        if (setup != null) out.put("setupProblem", setup);
         out.put("forbidDestructive", Boolean.valueOf(Config.isForbidDestructive()));
         out.put("ai", map("enabled", Boolean.valueOf(Ai.enabled()),
                 "model", Ai.enabled() ? Config.aiModel() : ""));

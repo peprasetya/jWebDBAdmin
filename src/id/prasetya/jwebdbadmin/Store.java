@@ -29,10 +29,12 @@ public final class Store {
 
     static List<Object> users(Connection c) throws SQLException {
         List<Object> out = new ArrayList<Object>();
-        PreparedStatement ps = c.prepareStatement("Select GOOGLE,USERNAME,ISADMIN From USERS");
+        boolean col = hasAdminColumn(c);
+        PreparedStatement ps = c.prepareStatement(col ? "Select GOOGLE,USERNAME,ISADMIN From USERS"
+                : "Select GOOGLE,USERNAME From USERS");
         ResultSet rs = ps.executeQuery();
         while (rs.next()) out.add(row(new String[] { "google", "username", "admin" },
-                rs.getString(1), rs.getString(2), Boolean.valueOf(rs.getInt(3) == 1)));
+                rs.getString(1), rs.getString(2), Boolean.valueOf(col && rs.getInt(3) == 1)));
         rs.close();
         ps.close();
         return out;
@@ -58,10 +60,15 @@ public final class Store {
         try {
             count(c, "Select Count(*) From USERS Where ISADMIN=1");
         } catch (SQLException missing) {
-            PreparedStatement ps = c.prepareStatement("Alter Table USERS Add ISADMIN INTEGER NOT NULL DEFAULT 0");
-            ps.executeUpdate();
-            ps.close();
+            try {
+                PreparedStatement ps = c.prepareStatement("Alter Table USERS Add ISADMIN INTEGER NOT NULL DEFAULT 0");
+                try { ps.executeUpdate(); } finally { ps.close(); }
+            } catch (SQLException e) {
+                adminColumn = false;
+                throw new SQLException(MISSING_ADMIN_COLUMN + " (" + e.getMessage() + ")", e);
+            }
         }
+        adminColumn = true;
         if (count(c, "Select Count(*) From USERS Where ISADMIN=1") > 0) return;
         String first = null;
         PreparedStatement ps = c.prepareStatement(
@@ -94,7 +101,35 @@ public final class Store {
         ps.close();
     }
 
+    static final String MISSING_ADMIN_COLUMN = "The admin database has no USERS.ISADMIN column and this "
+            + "database user may not add it. Until someone runs "
+            + "ALTER TABLE USERS ADD ISADMIN INTEGER NOT NULL DEFAULT 0, nobody has admin rights";
+
+    private static volatile boolean adminColumn = true; // assumed until ensureAdmin() finds otherwise
+    private static long lastAdminSetup = 0;
+
+    /**
+     * False while USERS.ISADMIN is missing (an older admin database whose user may not
+     * ALTER it). The app keeps working without admin rights, and the migration is
+     * tried again at most once a minute, so it starts working once the column exists.
+     */
+    static synchronized boolean hasAdminColumn(Connection c) {
+        if (adminColumn) return true;
+        long now = System.currentTimeMillis();
+        if (now - lastAdminSetup > 60000L) {
+            lastAdminSetup = now;
+            try { ensureAdmin(c); } catch (SQLException e) { /* still missing */ }
+        }
+        return adminColumn;
+    }
+
+    /** The setup problem to show admins and users, or null when there is none. */
+    static String adminSetupProblem(Connection c) {
+        return hasAdminColumn(c) ? null : MISSING_ADMIN_COLUMN;
+    }
+
     static boolean isAdmin(Connection c, String username) throws SQLException {
+        if (!hasAdminColumn(c)) return false;
         PreparedStatement ps = c.prepareStatement("Select ISADMIN From USERS Where USERNAME=?");
         ps.setString(1, username);
         ResultSet rs = ps.executeQuery();
@@ -111,6 +146,7 @@ public final class Store {
 
     /** Sets the admin flag by Google email; refuses to remove the last administrator. */
     static synchronized void setAdmin(Connection c, String google, boolean admin) throws SQLException {
+        if (!hasAdminColumn(c)) throw new SQLException(MISSING_ADMIN_COLUMN);
         if (!admin) {
             PreparedStatement ps = c.prepareStatement("Select ISADMIN From USERS Where GOOGLE=?");
             ps.setString(1, google);
@@ -137,7 +173,9 @@ public final class Store {
         if (count(c, "Select Count(*) From USERS") > 0) return null;
         String username = google.contains("@") ? google.substring(0, google.indexOf('@')) : google;
         if (username.length() > 64) username = username.substring(0, 64);
-        PreparedStatement ps = c.prepareStatement("Insert Into USERS (GOOGLE,USERNAME,ISADMIN) Values (?,?,1)");
+        PreparedStatement ps = c.prepareStatement(hasAdminColumn(c)
+                ? "Insert Into USERS (GOOGLE,USERNAME,ISADMIN) Values (?,?,1)"
+                : "Insert Into USERS (GOOGLE,USERNAME) Values (?,?)");
         ps.setString(1, google);
         ps.setString(2, username);
         ps.executeUpdate();

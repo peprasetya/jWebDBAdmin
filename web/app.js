@@ -1278,6 +1278,7 @@ async function loadState() {
   $('#aiModel').textContent = ai.model || '';
   if (currentDb && !db(currentDb)) currentDb = '';
   renderDatabases();
+  if (state.setupProblem) status(state.setupProblem, 'err');
   return true;
 }
 
