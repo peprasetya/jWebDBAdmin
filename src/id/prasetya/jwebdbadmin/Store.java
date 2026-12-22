@@ -444,6 +444,9 @@ public final class Store {
     }
 
     static synchronized void addDriver(Connection c, String driverClass) throws SQLException {
+        driverClass = driverClass.trim();
+        if (driverClassOf(driverClass) == null)
+            throw new SQLException(driverClass + " is not a JDBC driver class on this server");
         PreparedStatement ps = c.prepareStatement("Insert Into DDRIVER (DRIVERCLASS) Values (?)");
         ps.setString(1, driverClass);
         ps.executeUpdate();
@@ -466,9 +469,26 @@ public final class Store {
         ps.close();
     }
 
-    private static synchronized boolean registerDriver(String driverClass) {
+    private static final java.util.Set<String> registered = new java.util.HashSet<String>();
+
+    /** The class, if it exists and is a java.sql.Driver; it is not initialized here. */
+    private static Class<?> driverClassOf(String name) {
         try {
-            DriverManager.registerDriver((java.sql.Driver) Class.forName(driverClass).newInstance());
+            Class<?> k = Class.forName(name, false, Store.class.getClassLoader());
+            return java.sql.Driver.class.isAssignableFrom(k) ? k : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Only real JDBC drivers are instantiated, and each only once. */
+    private static synchronized boolean registerDriver(String driverClass) {
+        if (registered.contains(driverClass)) return true;
+        Class<?> k = driverClassOf(driverClass);
+        if (k == null) return false;
+        try {
+            DriverManager.registerDriver((java.sql.Driver) k.newInstance());
+            registered.add(driverClass);
             return true;
         } catch (Throwable t) {
             return false;
