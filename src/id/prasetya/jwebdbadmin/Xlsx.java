@@ -34,11 +34,8 @@ final class Xlsx {
         try {
             Statement st = c.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
             try {
-                try {
-                    String url = c.getMetaData().getURL();
-                    if (url != null && (url.startsWith("jdbc:mysql:") || url.startsWith("jdbc:mariadb:")))
-                        st.setFetchSize(Integer.MIN_VALUE);
-                } catch (Exception ignore) {}
+                if (Db.streams(c)) st.setFetchSize(Integer.MIN_VALUE);
+                Db.timeout(st, Config.queryTimeout());
                 boolean hasRs = st.execute(sql);
                 ZipOutputStream zip = new ZipOutputStream(os);
                 putText(zip, "[Content_Types].xml", CONTENT_TYPES);

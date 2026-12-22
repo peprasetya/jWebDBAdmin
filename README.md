@@ -82,8 +82,16 @@ setup. Login always goes through Google OpenID — there is no bypass account.
   indexes), the editor SQL, and the current result as CSV. Read-only
   statements run automatically through a tool; data-modifying SQL is never
   executed — it becomes a "Send to SQL editor" suggestion button.
-- **Destructive guard**: DELETE/DROP/TRUNCATE blocked unless
-  `allowDestructiveQuery=true` — config-only, enforced server-side.
+- **Destructive guard**: DELETE/DROP/TRUNCATE (also inside `WITH` and MySQL
+  `/*! */` comments) blocked unless `allowDestructiveQuery=true` —
+  config-only, enforced server-side. It guards against slips, not against a
+  user who means harm: UPDATE and ALTER still run.
+- **Query timeouts**: `querytimeout=` (seconds, default 0 = none) for queries,
+  exports and row edits; the AI's own queries stop after `ai.querytimeout=`
+  (default 30).
+- **Scripts**: statements are split per database: Postgres `$$` bodies and
+  `E''` strings, MySQL `#` comments and backslash escapes stay intact. A
+  procedure that returns several result sets shows all of them.
 - **Administrators** (USERS.ISADMIN, added automatically to an existing
   database) manage users, admins and JDBC drivers in Settings. On a fresh
   install the first Google account to log in is registered as admin, so log in

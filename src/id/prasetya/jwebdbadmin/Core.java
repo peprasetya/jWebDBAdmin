@@ -437,16 +437,20 @@ public final class Core {
     private static Resp csv(String user, Sess sess, Map<String, Object> b, final boolean xlsx) throws SQLException {
         String databaseId = req(Json.str(b.get("databaseId"), ""), "databaseId");
         String sql = req(Json.str(b.get("sql"), ""), "sql");
-        List<String> stmts = Db.split(sql);
-        if (stmts.size() != 1) throw new SQLException("CSV download runs a single statement");
-        final String one = stmts.get(0);
-        if (Config.isForbidDestructive()) {
-            String w = Db.firstWord(one);
-            if (w.equals("delete") || w.equals("drop") || w.equals("truncate"))
-                throw new SQLException("Destructive SQL is not allowed");
-        }
         // Its own connection: an export can stream for minutes, and the user's grid keeps working meanwhile.
         final Connection c = sideConnection(sess, databaseId);
+        final String one;
+        try {
+            int d = Db.dialect(c);
+            List<String> stmts = Db.split(sql, d);
+            if (stmts.size() != 1) throw new SQLException("CSV download runs a single statement");
+            one = stmts.get(0);
+            String problem = Config.isForbidDestructive() ? Db.destructiveProblem(one, d) : null;
+            if (problem != null) throw new SQLException(problem);
+        } catch (SQLException e) {
+            try { c.close(); } catch (Exception ignore) {}
+            throw e;
+        }
         try {
             logHistory(user, sess, databaseId, sql.trim());
         } catch (Exception e) {
