@@ -109,8 +109,8 @@ public final class Ai {
                             content = b.toString();
                             runInfo = Core.map("sql", sql, "ok", Boolean.TRUE);
                         } catch (Exception e) {
-                            content = "SQL error: " + e.getMessage();
-                            runInfo = Core.map("sql", sql, "ok", Boolean.FALSE, "error", String.valueOf(e.getMessage()));
+                            content = "SQL error: " + Core.redact(e.getMessage());
+                            runInfo = Core.map("sql", sql, "ok", Boolean.FALSE, "error", String.valueOf(Core.redact(e.getMessage())));
                         }
                         toolRuns.add(runInfo);
                         sse.event("ran", runInfo);
@@ -128,7 +128,7 @@ public final class Ai {
             sse.event("done", Core.map("reply", reply, "suggestions", suggestions, "toolRuns", toolRuns));
         } catch (Exception e) {
             String msg = e.getMessage() != null ? e.getMessage() : e.toString();
-            try { sse.event("error", Core.map("error", msg)); } catch (IOException ignore) {}
+            try { sse.event("error", Core.map("error", Core.redact(msg))); } catch (IOException ignore) {}
         }
     }
 

@@ -312,7 +312,7 @@ function applyLink() {
     // Run only a table the schema really has: a crafted link (#table=x;UPDATE ...)
     // must never execute SQL by itself.
     const t = meta && meta.tables.find(x => x.name === l.table);
-    $('#sql').value = 'SELECT * FROM ' + (t ? t.name : l.table);
+    $('#sql').value = 'SELECT * FROM ' + (t ? sqlName(t.name) : l.table);
     onEditorChanged();
     if (t) runQuery();
     else status('Table not found — review the query and press Run', 'err');
@@ -337,6 +337,19 @@ window.addEventListener('hashchange', () => {
 
 /* ================= tables sidebar ================= */
 
+/** A table name as SQL: quoted when it has odd characters, capitals or is a common keyword. */
+const SQL_WORDS = new Set(['order', 'group', 'user', 'select', 'table', 'from', 'where', 'key', 'index',
+  'desc', 'limit', 'values', 'check', 'column', 'default', 'grant', 'references', 'union', 'join', 'all']);
+function sqlName(name) {
+  const q = (meta && meta.quote) || '"';
+  const plain = /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !SQL_WORDS.has(name.toLowerCase())
+    && (q === '`' || name === name.toLowerCase()
+        || (name === name.toUpperCase() && !/^PostgreSQL/i.test((meta && meta.product) || '')));
+  if (plain) return name;
+  const close = q === '[' ? ']' : q;
+  return q + name.split(close).join(close + close) + close;
+}
+
 const expandedTables = new Set();
 
 function renderTables() {
@@ -353,12 +366,12 @@ function renderTables() {
     li.appendChild(el('span', 'ic', t.type === 'VIEW' ? '◇' : '▦'));
     li.appendChild(el('span', 'grow', t.name));
     const sel = linkRow(linkTo({ table: t.name }), () => {
-      $('#sql').value = 'SELECT * FROM ' + t.name;
+      $('#sql').value = 'SELECT * FROM ' + sqlName(t.name);
       onEditorChanged();
       runQuery();
     }, 'rowbtn');
     sel.textContent = '▶';
-    sel.title = 'SELECT * FROM ' + t.name + '   (⌘/Ctrl+click = new tab)';
+    sel.title = 'SELECT * FROM ' + sqlName(t.name) + '   (⌘/Ctrl+click = new tab)';
     li.appendChild(sel);
     li.onclick = () => {
       expandedTables.has(t.name) ? expandedTables.delete(t.name) : expandedTables.add(t.name);

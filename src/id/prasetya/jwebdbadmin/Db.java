@@ -671,6 +671,10 @@ public final class Db {
         }
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("product", dm.getDatabaseProductName() + " " + dm.getDatabaseProductVersion());
+        String quote = "\"";
+        try { String q = dm.getIdentifierQuoteString(); if (q != null && q.trim().length() == 1) quote = q.trim(); }
+        catch (Exception ignore) {}
+        out.put("quote", quote); // for quoting table names in generated SQL
         out.put("tables", new ArrayList<Object>(tables.values()));
         return out;
     }

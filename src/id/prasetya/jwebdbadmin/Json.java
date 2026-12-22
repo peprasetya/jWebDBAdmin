@@ -97,6 +97,8 @@ public final class Json {
         final String s;
         final int n;
         int i = 0;
+        int depth = 0;
+        static final int MAX_DEPTH = 200;
 
         P(String s) { this.s = s; this.n = s.length(); }
 
@@ -107,8 +109,10 @@ public final class Json {
             if (i >= n) throw err("unexpected end of input");
             char c = s.charAt(i);
             switch (c) {
-                case '{': return object();
-                case '[': return array();
+                case '{': case '[':
+                    // Deep nesting would overflow the stack (an Error, which request handlers don't catch).
+                    if (++depth > MAX_DEPTH) throw err("nested too deeply");
+                    try { return c == '{' ? object() : array(); } finally { depth--; }
                 case '"': return string();
                 case 't': expect("true"); return Boolean.TRUE;
                 case 'f': expect("false"); return Boolean.FALSE;

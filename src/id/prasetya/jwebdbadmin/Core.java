@@ -129,8 +129,20 @@ public final class Core {
             return Resp.error(404, "Not found: " + path);
         } catch (Exception e) {
             String msg = e.getMessage() != null ? e.getMessage() : e.toString();
-            return Resp.error(400, msg);
+            return Resp.error(400, redact(msg));
         }
+    }
+
+    private static final java.util.regex.Pattern SECRET_PARAM = java.util.regex.Pattern.compile(
+            "(?i)\\b(password|passwd|pwd|secret|token|apikey|api_key|accesskey|access_key)(\\s*[=:]\\s*)(?!(?:YES|NO)\\b)[^;&\\s,)'\"]+");
+    private static final java.util.regex.Pattern URL_LOGIN = java.util.regex.Pattern.compile(
+            "(://[^/:@\\s]+:)[^@/\\s]+@");
+
+    /** Drivers put the JDBC URL into some errors; hide any password in it before it goes out. */
+    static String redact(String msg) {
+        if (msg == null) return null;
+        String m = SECRET_PARAM.matcher(msg).replaceAll("$1$2***");
+        return URL_LOGIN.matcher(m).replaceAll("$1***@");
     }
 
     private static final java.util.Set<String> READ_PATHS = new java.util.HashSet<String>(java.util.Arrays.asList(
