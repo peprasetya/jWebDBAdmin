@@ -86,11 +86,15 @@ setup. Login always goes through Google OpenID — there is no bypass account.
   `allowDestructiveQuery=true` — config-only, enforced server-side.
 - **Administrators** (USERS.ISADMIN, added automatically to an existing
   database) manage users, admins and JDBC drivers in Settings. On a fresh
-  install the first Google account to log in is registered as admin; on an
-  upgraded database the earliest user in HISTORY becomes admin.
+  install the first Google account to log in is registered as admin, so log in
+  yourself right after installing; on an upgraded database the earliest user in
+  HISTORY becomes admin. If the admin database user may not add the column, the
+  app still works without admin rights and the page shows the ALTER TABLE to run.
 - **JDBC URL guard**: users can't open the admin database, file-based drivers
-  (sqlite/h2/hsqldb/derby) or driver options that load classes or local files;
-  `jdbc.allow=` (comma-separated prefixes) restricts URLs further.
+  (sqlite/h2/hsqldb/derby) or known driver options that load classes or local
+  files. That list can't know every option of every driver, so on a shared
+  server set `jdbc.allow=` (comma-separated URL prefixes, e.g. your database
+  hosts) to allow only the servers you mean.
 - **Saved passwords encrypted** (AES-GCM) in DBUSERS with a key from
   `passwordkey=` (or derived from `openid.secret`); old plaintext rows are
   encrypted the next time they are used.

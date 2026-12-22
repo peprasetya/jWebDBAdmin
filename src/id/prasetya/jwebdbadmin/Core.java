@@ -221,16 +221,16 @@ public final class Core {
         if (!mine && !(Json.bool(d.get("shared"), false) && Json.bool(d.get("enabled"), false)))
             throw new SQLException("Database " + databaseId + " is not shared with you");
 
-        String useUrl = url;
+        String useUrl = newUrl.length() > 0 ? newUrl : url;
+        if (useUrl.length() == 0) throw new SQLException("No URL selected");
+        checkJdbcUrl(useUrl); // before anything is saved
         if (newUrl.length() > 0) {
-            useUrl = newUrl;
             // Only the creator adds URLs to the shared list: otherwise anyone could plant a URL
             // pointing at their own server and collect the next user's password.
             if (mine && !Store.urlExists(admin, databaseId, newUrl)) Store.addUrl(admin, databaseId, newUrl, user);
         } else if (useUrl.length() > 0 && !Store.urlExists(admin, databaseId, useUrl)) {
             throw new SQLException("Unknown URL for " + databaseId);
         }
-        if (useUrl.length() == 0) throw new SQLException("No URL selected");
 
         String useLogin;
         String usePassword;
@@ -244,7 +244,6 @@ public final class Core {
             usePassword = stored == null ? "" : stored;
         }
 
-        checkJdbcUrl(useUrl);
         Connection old = (Connection) sess.attr("conn:" + databaseId);
         if (old != null) try { old.close(); } catch (Exception ignore) {}
         Connection target = DriverManager.getConnection(useUrl, useLogin, usePassword);
@@ -264,7 +263,9 @@ public final class Core {
     private static final String[] BAD_OPTIONS = { "socketfactory", "sslfactory", "sslhostnameverifier",
             "sslpasswordcallback", "authenticationpluginclassname", "autodeserialize", "queryinterceptors",
             "statementinterceptors", "exceptioninterceptors", "connectionlifecycleinterceptors",
-            "allowloadlocalinfile", "allowurlinlocalinfile", "loggerfile" };
+            "allowloadlocalinfile", "allowurlinlocalinfile", "loggerfile", "propertiestransform",
+            "clientinfoprovider", "loadbalanceexceptionchecker", "loadbalancestrategy", "profilereventhandler",
+            "logger=", "connectionpropertiesfile", "jaasapplicationname", "kerberosserverfile" };
 
     /**
      * Users type JDBC URLs, and the server opens them. Refuse the admin database,
@@ -274,7 +275,7 @@ public final class Core {
     static void checkJdbcUrl(String url) throws SQLException {
         String lower = url.trim().toLowerCase();
         String adminUrl = Config.get("jdbcurl", null);
-        if (adminUrl != null && lower.equals(adminUrl.toLowerCase()))
+        if (adminUrl != null && urlBase(lower).equals(urlBase(adminUrl.toLowerCase())))
             throw new SQLException("The admin database can't be opened here");
         String allow = Config.get("jdbc.allow", null);
         if (allow != null) {
@@ -286,8 +287,41 @@ public final class Core {
                 if (lower.startsWith(p))
                     throw new SQLException(p + " URLs open files on the server; list the prefix in jdbc.allow to permit them");
         }
+        String decoded = percentDecode(lower).replaceAll("\\s+", "");
         for (String bad : BAD_OPTIONS)
-            if (lower.contains(bad)) throw new SQLException("JDBC URL option not allowed: " + bad);
+            if (lower.contains(bad) || decoded.contains(bad))
+                throw new SQLException("JDBC URL option not allowed: " + bad.replace("=", ""));
+    }
+
+    /** The URL without its options (after ? or ;) and trailing slashes: same server and database. */
+    static String urlBase(String url) {
+        String u = url.trim();
+        int cut = u.length();
+        for (char ch : new char[] { '?', ';' }) {
+            int i = u.indexOf(ch);
+            if (i >= 0 && i < cut) cut = i;
+        }
+        u = u.substring(0, cut);
+        while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+        return u;
+    }
+
+    /** %xx decoding only (no '+' to space), so encoded option names can't slip past the list. */
+    static String percentDecode(String s) {
+        java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch == '%' && i + 2 < s.length()) {
+                try {
+                    b.write(Integer.parseInt(s.substring(i + 1, i + 3), 16));
+                    i += 2;
+                    continue;
+                } catch (NumberFormatException ignore) {}
+            }
+            byte[] bytes = String.valueOf(ch).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            b.write(bytes, 0, bytes.length);
+        }
+        return new String(b.toByteArray(), java.nio.charset.StandardCharsets.UTF_8).toLowerCase();
     }
 
     private static Resp dbDisconnect(Sess sess, Map<String, Object> b) {

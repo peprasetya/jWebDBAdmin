@@ -14,7 +14,9 @@ password=admin
 testsyntax=Select sysdate()
 
 # JDBC URL prefixes users may connect to, comma-separated (unset = any except
-# file-based sqlite/h2/hsqldb/derby, which can read files on this server)
+# file-based sqlite/h2/hsqldb/derby, which can read files on this server).
+# Recommended on a shared server: list your database hosts, for example
+# jdbc.allow=jdbc:mysql://db1.example.com/,jdbc:postgresql://db2.example.com/
 #jdbc.allow=jdbc:mysql:,jdbc:mariadb:,jdbc:postgresql:
 
 # key for encrypting saved database passwords (unset = derived from openid.secret);
