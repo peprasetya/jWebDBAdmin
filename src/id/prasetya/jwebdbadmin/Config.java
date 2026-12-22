@@ -155,11 +155,27 @@ public final class Config {
         return v == null || v.trim().isEmpty() ? dflt : v.trim();
     }
 
-    /** Shared connection to the admin database (USERS/DBLIST/FAVORITES/HISTORY/...). */
-    static synchronized Connection admin() throws SQLException {
+    /**
+     * Shared connection to the admin database (USERS/DBLIST/FAVORITES/HISTORY/...).
+     * Every Store method is synchronized on Store.class, and so is this, so the health
+     * check never closes the connection while another request is using it.
+     */
+    static Connection admin() throws SQLException {
+        synchronized (Store.class) {
+            return adminLocked();
+        }
+    }
+
+    private static Connection adminLocked() throws SQLException {
         if (adminConn != null) {
             try {
-                adminConn.prepareStatement(get("testsyntax", "select 1")).executeQuery().close();
+                String test = get("testsyntax", null);
+                if (test == null) {
+                    if (adminConn.isValid(5)) return adminConn;
+                    throw new SQLException("admin connection is no longer valid");
+                }
+                java.sql.Statement st = adminConn.createStatement();
+                try { st.executeQuery(test).close(); } finally { st.close(); }
                 return adminConn;
             } catch (SQLException e) {
                 try { adminConn.close(); } catch (Exception ignore) {}

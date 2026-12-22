@@ -27,7 +27,7 @@ public final class Store {
 
     // ---------- USERS (GOOGLE, USERNAME) ----------
 
-    static List<Object> users(Connection c) throws SQLException {
+    static synchronized List<Object> users(Connection c) throws SQLException {
         List<Object> out = new ArrayList<Object>();
         boolean col = hasAdminColumn(c);
         PreparedStatement ps = c.prepareStatement(col ? "Select GOOGLE,USERNAME,ISADMIN From USERS"
@@ -42,7 +42,7 @@ public final class Store {
 
     // ---------- admin role (USERS.ISADMIN, added to older databases on first start) ----------
 
-    private static int count(Connection c, String sql) throws SQLException {
+    private static synchronized int count(Connection c, String sql) throws SQLException {
         PreparedStatement ps = c.prepareStatement(sql);
         ResultSet rs = ps.executeQuery();
         int n = rs.next() ? rs.getInt(1) : 0;
@@ -98,7 +98,7 @@ public final class Store {
         System.out.println("jWebDBAdmin: no administrator yet, made " + first + " admin");
     }
 
-    private static void setAdminByUsername(Connection c, String username, boolean admin) throws SQLException {
+    private static synchronized void setAdminByUsername(Connection c, String username, boolean admin) throws SQLException {
         PreparedStatement ps = c.prepareStatement("Update USERS Set ISADMIN=? Where USERNAME=?");
         ps.setInt(1, admin ? 1 : 0);
         ps.setString(2, username);
@@ -129,11 +129,11 @@ public final class Store {
     }
 
     /** The setup problem to show admins and users, or null when there is none. */
-    static String adminSetupProblem(Connection c) {
+    static synchronized String adminSetupProblem(Connection c) {
         return hasAdminColumn(c) ? null : MISSING_ADMIN_COLUMN;
     }
 
-    static boolean isAdmin(Connection c, String username) throws SQLException {
+    static synchronized boolean isAdmin(Connection c, String username) throws SQLException {
         if (!hasAdminColumn(c)) return false;
         PreparedStatement ps = c.prepareStatement("Select ISADMIN From USERS Where USERNAME=?");
         ps.setString(1, username);
@@ -145,7 +145,7 @@ public final class Store {
         return out;
     }
 
-    static int adminCount(Connection c) throws SQLException {
+    static synchronized int adminCount(Connection c) throws SQLException {
         return count(c, "Select Count(*) From USERS Where ISADMIN=1");
     }
 
@@ -188,7 +188,7 @@ public final class Store {
         return username;
     }
 
-    static boolean usernameExists(Connection c, String username) throws SQLException {
+    static synchronized boolean usernameExists(Connection c, String username) throws SQLException {
         PreparedStatement ps = c.prepareStatement("Select Count(*) From USERS Where USERNAME=?");
         ps.setString(1, username);
         ResultSet rs = ps.executeQuery();
@@ -198,12 +198,13 @@ public final class Store {
         return out;
     }
 
-    static String userByGoogle(Connection c, String google) throws SQLException {
+    static synchronized String userByGoogle(Connection c, String google) throws SQLException {
         PreparedStatement ps = c.prepareStatement("Select USERNAME From USERS Where GOOGLE=?");
         ps.setString(1, google);
         ResultSet rs = ps.executeQuery();
         String out = rs.next() ? rs.getString(1) : null;
         rs.close();
+        ps.close();
         return out;
     }
 
@@ -226,6 +227,7 @@ public final class Store {
         ps.setString(1, google);
         ps.setString(2, username);
         ps.executeUpdate();
+        ps.close();
     }
 
     static synchronized void deleteUser(Connection c, String google) throws SQLException {
@@ -233,12 +235,13 @@ public final class Store {
         PreparedStatement ps = c.prepareStatement("Delete From USERS Where GOOGLE=?");
         ps.setString(1, google);
         ps.executeUpdate();
+        ps.close();
     }
 
     // ---------- DBLIST (ID, DESCRIPTION, MODIFIED, CREATOR, FLAG) ----------
     // FLAG bits: 1 = usable, 2 = enabled, 4 = shared. delete() sets FLAG=0.
 
-    static List<Object> databases(Connection c) throws SQLException {
+    static synchronized List<Object> databases(Connection c) throws SQLException {
         List<Object> out = new ArrayList<Object>();
         PreparedStatement ps = c.prepareStatement("Select ID,DESCRIPTION,CREATOR,FLAG From DBLIST Where FLAG>0");
         ResultSet rs = ps.executeQuery();
@@ -251,10 +254,11 @@ public final class Store {
             out.add(m);
         }
         rs.close();
+        ps.close();
         return out;
     }
 
-    static void addDatabase(Connection c, String id, String description, String creator, boolean shared)
+    static synchronized void addDatabase(Connection c, String id, String description, String creator, boolean shared)
             throws SQLException {
         PreparedStatement ps = c.prepareStatement("Insert Into DBLIST (ID,DESCRIPTION,CREATOR,FLAG) Values (?,?,?,?)");
         ps.setString(1, id);
@@ -262,73 +266,81 @@ public final class Store {
         ps.setString(3, creator);
         ps.setInt(4, 3 + (shared ? 4 : 0));
         ps.executeUpdate();
+        ps.close();
     }
 
-    static void updateDatabase(Connection c, String id, String description, boolean enabled, boolean shared)
+    static synchronized void updateDatabase(Connection c, String id, String description, boolean enabled, boolean shared)
             throws SQLException {
         PreparedStatement ps = c.prepareStatement("Update DBLIST Set DESCRIPTION=?,FLAG=? Where ID=?");
         ps.setString(1, description);
         ps.setInt(2, 1 + (enabled ? 2 : 0) + (shared ? 4 : 0));
         ps.setString(3, id);
         ps.executeUpdate();
+        ps.close();
     }
 
-    static void deleteDatabase(Connection c, String id) throws SQLException {
+    static synchronized void deleteDatabase(Connection c, String id) throws SQLException {
         PreparedStatement ps = c.prepareStatement("Update DBLIST Set FLAG=? Where ID=?");
         ps.setInt(1, 0);
         ps.setString(2, id);
         ps.executeUpdate();
+        ps.close();
     }
 
-    static String databaseCreator(Connection c, String id) throws SQLException {
+    static synchronized String databaseCreator(Connection c, String id) throws SQLException {
         PreparedStatement ps = c.prepareStatement("Select CREATOR From DBLIST Where FLAG>0 And ID=?");
         ps.setString(1, id);
         ResultSet rs = ps.executeQuery();
         String out = rs.next() ? rs.getString(1) : null;
         rs.close();
+        ps.close();
         return out;
     }
 
     // ---------- DBURL (DATABASEID, URL, CREATOR) ----------
 
-    static List<Object> urls(Connection c, String databaseId) throws SQLException {
+    static synchronized List<Object> urls(Connection c, String databaseId) throws SQLException {
         List<Object> out = new ArrayList<Object>();
         PreparedStatement ps = c.prepareStatement("Select DATABASEID,URL,CREATOR From DBURL Where DATABASEID=?");
         ps.setString(1, databaseId);
         ResultSet rs = ps.executeQuery();
         while (rs.next()) out.add(row(new String[] { "url", "creator" }, rs.getString(2), rs.getString(3)));
         rs.close();
+        ps.close();
         return out;
     }
 
-    static boolean urlExists(Connection c, String databaseId, String url) throws SQLException {
+    static synchronized boolean urlExists(Connection c, String databaseId, String url) throws SQLException {
         PreparedStatement ps = c.prepareStatement("Select URL From DBURL Where DATABASEID=? And URL=?");
         ps.setString(1, databaseId);
         ps.setString(2, url);
         ResultSet rs = ps.executeQuery();
         boolean out = rs.next();
         rs.close();
+        ps.close();
         return out;
     }
 
-    static void addUrl(Connection c, String databaseId, String url, String creator) throws SQLException {
+    static synchronized void addUrl(Connection c, String databaseId, String url, String creator) throws SQLException {
         PreparedStatement ps = c.prepareStatement("Insert Into DBURL (DATABASEID,URL,CREATOR) Values (?,?,?)");
         ps.setString(1, databaseId);
         ps.setString(2, url);
         ps.setString(3, creator);
         ps.executeUpdate();
+        ps.close();
     }
 
-    static void deleteUrl(Connection c, String databaseId, String url) throws SQLException {
+    static synchronized void deleteUrl(Connection c, String databaseId, String url) throws SQLException {
         PreparedStatement ps = c.prepareStatement("Delete From DBURL Where DATABASEID=? And URL=?");
         ps.setString(1, databaseId);
         ps.setString(2, url);
         ps.executeUpdate();
+        ps.close();
     }
 
     // ---------- DBUSERS (USERNAME, DATABASEID, LOGIN, PASSWORD) ----------
 
-    static List<Object> logins(Connection c, String username, String databaseId) throws SQLException {
+    static synchronized List<Object> logins(Connection c, String username, String databaseId) throws SQLException {
         List<Object> out = new ArrayList<Object>();
         PreparedStatement ps = c.prepareStatement(
                 "Select LOGIN From DBUSERS Where USERNAME=? And DATABASEID=?");
@@ -337,10 +349,11 @@ public final class Store {
         ResultSet rs = ps.executeQuery();
         while (rs.next()) out.add(rs.getString(1));
         rs.close();
+        ps.close();
         return out;
     }
 
-    static String loginPassword(Connection c, String username, String databaseId, String login) throws SQLException {
+    static synchronized String loginPassword(Connection c, String username, String databaseId, String login) throws SQLException {
         PreparedStatement ps = c.prepareStatement(
                 "Select PASSWORD From DBUSERS Where USERNAME=? And DATABASEID=? And LOGIN=?");
         ps.setString(1, username);
@@ -367,7 +380,7 @@ public final class Store {
         return out;
     }
 
-    static boolean loginExists(Connection c, String username, String databaseId, String login) throws SQLException {
+    static synchronized boolean loginExists(Connection c, String username, String databaseId, String login) throws SQLException {
         PreparedStatement ps = c.prepareStatement(
                 "Select LOGIN From DBUSERS Where USERNAME=? And DATABASEID=? And LOGIN=?");
         ps.setString(1, username);
@@ -380,7 +393,7 @@ public final class Store {
         return out;
     }
 
-    static void saveLogin(Connection c, String username, String databaseId, String login, String password)
+    static synchronized void saveLogin(Connection c, String username, String databaseId, String login, String password)
             throws SQLException {
         if (!loginExists(c, username, databaseId, login)) {
             PreparedStatement ps = c.prepareStatement(
@@ -390,6 +403,7 @@ public final class Store {
             ps.setString(3, login);
             ps.setString(4, Secret.encrypt(password));
             ps.executeUpdate();
+            ps.close();
         } else {
             PreparedStatement ps = c.prepareStatement(
                     "Update DBUSERS Set PASSWORD=? Where USERNAME=? And DATABASEID=? And LOGIN=?");
@@ -398,21 +412,23 @@ public final class Store {
             ps.setString(3, databaseId);
             ps.setString(4, login);
             ps.executeUpdate();
+            ps.close();
         }
     }
 
-    static void deleteLogin(Connection c, String username, String databaseId, String login) throws SQLException {
+    static synchronized void deleteLogin(Connection c, String username, String databaseId, String login) throws SQLException {
         PreparedStatement ps = c.prepareStatement(
                 "Delete From DBUSERS Where USERNAME=? And DATABASEID=? And LOGIN=?");
         ps.setString(1, username);
         ps.setString(2, databaseId);
         ps.setString(3, login);
         ps.executeUpdate();
+        ps.close();
     }
 
     // ---------- DDRIVER (DRIVERCLASS) ----------
 
-    static List<Object> drivers(Connection c) throws SQLException {
+    static synchronized List<Object> drivers(Connection c) throws SQLException {
         List<Object> out = new ArrayList<Object>();
         PreparedStatement ps = c.prepareStatement("Select DRIVERCLASS From DDRIVER");
         ResultSet rs = ps.executeQuery();
@@ -423,30 +439,34 @@ public final class Store {
             out.add(m);
         }
         rs.close();
+        ps.close();
         return out;
     }
 
-    static void addDriver(Connection c, String driverClass) throws SQLException {
+    static synchronized void addDriver(Connection c, String driverClass) throws SQLException {
         PreparedStatement ps = c.prepareStatement("Insert Into DDRIVER (DRIVERCLASS) Values (?)");
         ps.setString(1, driverClass);
         ps.executeUpdate();
+        ps.close();
         registerDriver(driverClass);
     }
 
-    static void deleteDriver(Connection c, String driverClass) throws SQLException {
+    static synchronized void deleteDriver(Connection c, String driverClass) throws SQLException {
         PreparedStatement ps = c.prepareStatement("Delete From DDRIVER Where DRIVERCLASS=?");
         ps.setString(1, driverClass);
         ps.executeUpdate();
+        ps.close();
     }
 
-    static void registerDrivers(Connection c) throws SQLException {
+    static synchronized void registerDrivers(Connection c) throws SQLException {
         PreparedStatement ps = c.prepareStatement("Select DRIVERCLASS From DDRIVER");
         ResultSet rs = ps.executeQuery();
         while (rs.next()) registerDriver(rs.getString(1));
         rs.close();
+        ps.close();
     }
 
-    private static boolean registerDriver(String driverClass) {
+    private static synchronized boolean registerDriver(String driverClass) {
         try {
             DriverManager.registerDriver((java.sql.Driver) Class.forName(driverClass).newInstance());
             return true;
@@ -457,7 +477,7 @@ public final class Store {
 
     // ---------- FAVORITES (FAVORITEID, DATABASEID, USERNAME, DESCRIPTION, SQLCOMMAND) ----------
 
-    static List<Object> favorites(Connection c, String username, String databaseId) throws SQLException {
+    static synchronized List<Object> favorites(Connection c, String username, String databaseId) throws SQLException {
         List<Object> out = new ArrayList<Object>();
         PreparedStatement ps = c.prepareStatement(
                 "Select FAVORITEID,DESCRIPTION,SQLCOMMAND From FAVORITES Where USERNAME=? And DATABASEID=? Order By FAVORITEID");
@@ -467,10 +487,11 @@ public final class Store {
         while (rs.next()) out.add(row(new String[] { "id", "description", "sql" },
                 rs.getString(1), rs.getString(2), rs.getString(3)));
         rs.close();
+        ps.close();
         return out;
     }
 
-    static boolean favoriteExists(Connection c, String favoriteId, String username, String databaseId)
+    static synchronized boolean favoriteExists(Connection c, String favoriteId, String username, String databaseId)
             throws SQLException {
         PreparedStatement ps = c.prepareStatement(
                 "Select FAVORITEID From FAVORITES Where FAVORITEID=? And USERNAME=? And DATABASEID=?");
@@ -480,10 +501,11 @@ public final class Store {
         ResultSet rs = ps.executeQuery();
         boolean out = rs.next();
         rs.close();
+        ps.close();
         return out;
     }
 
-    static void addFavorite(Connection c, String favoriteId, String databaseId, String username,
+    static synchronized void addFavorite(Connection c, String favoriteId, String databaseId, String username,
             String description, String sql) throws SQLException {
         PreparedStatement ps = c.prepareStatement(
                 "Insert Into FAVORITES (FAVORITEID,DATABASEID,USERNAME,DESCRIPTION,SQLCOMMAND) Values (?,?,?,?,?)");
@@ -493,9 +515,10 @@ public final class Store {
         ps.setString(4, description);
         ps.setString(5, sql);
         ps.executeUpdate();
+        ps.close();
     }
 
-    static void updateFavorite(Connection c, String favoriteId, String databaseId, String username,
+    static synchronized void updateFavorite(Connection c, String favoriteId, String databaseId, String username,
             String description, String sql) throws SQLException {
         PreparedStatement ps = c.prepareStatement(
                 "Update FAVORITES Set DESCRIPTION=?,SQLCOMMAND=? Where FAVORITEID=? And DATABASEID=? And USERNAME=?");
@@ -505,9 +528,10 @@ public final class Store {
         ps.setString(4, databaseId);
         ps.setString(5, username);
         ps.executeUpdate();
+        ps.close();
     }
 
-    static void deleteFavorite(Connection c, String favoriteId, String databaseId, String username)
+    static synchronized void deleteFavorite(Connection c, String favoriteId, String databaseId, String username)
             throws SQLException {
         PreparedStatement ps = c.prepareStatement(
                 "Delete From FAVORITES Where FAVORITEID=? And DATABASEID=? And USERNAME=?");
@@ -515,11 +539,12 @@ public final class Store {
         ps.setString(2, databaseId);
         ps.setString(3, username);
         ps.executeUpdate();
+        ps.close();
     }
 
     // ---------- HISTORY (EXECTIME, DATABASEID, USERNAME, SQLCOMMAND, EXECCOUNT, LASTEXEC) ----------
 
-    static List<Object> history(Connection c, String username, String databaseId) throws SQLException {
+    static synchronized List<Object> history(Connection c, String username, String databaseId) throws SQLException {
         List<Object> out = new ArrayList<Object>();
         PreparedStatement ps = c.prepareStatement(
                 "Select EXECTIME,SQLCOMMAND,EXECCOUNT,LASTEXEC From HISTORY Where USERNAME=? And DATABASEID=? Order By EXECTIME desc");
@@ -534,10 +559,11 @@ public final class Store {
             i++;
         }
         rs.close();
+        ps.close();
         return out;
     }
 
-    static long addHistory(Connection c, String databaseId, String username, String sql) throws SQLException {
+    static synchronized long addHistory(Connection c, String databaseId, String username, String sql) throws SQLException {
         long execTime = System.currentTimeMillis();
         PreparedStatement ps = c.prepareStatement(
                 "Insert Into HISTORY (EXECTIME,DATABASEID,USERNAME,SQLCOMMAND,EXECCOUNT,LASTEXEC) Values (?,?,?,?,1,?)");
@@ -547,10 +573,11 @@ public final class Store {
         ps.setString(4, sql);
         ps.setLong(5, execTime);
         ps.executeUpdate();
+        ps.close();
         return execTime;
     }
 
-    static void reexecuteHistory(Connection c, long execTime, String databaseId, String username)
+    static synchronized void reexecuteHistory(Connection c, long execTime, String databaseId, String username)
             throws SQLException {
         PreparedStatement ps = c.prepareStatement(
                 "Update HISTORY Set EXECCOUNT=EXECCOUNT+1,LASTEXEC=? Where EXECTIME=? And DATABASEID=? And USERNAME=?");
@@ -559,5 +586,6 @@ public final class Store {
         ps.setString(3, databaseId);
         ps.setString(4, username);
         ps.executeUpdate();
+        ps.close();
     }
 }
