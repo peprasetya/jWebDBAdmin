@@ -1,5 +1,7 @@
 #!/bin/sh
-# Build DBAdmin.war for Tomcat 9 (javax.servlet, Java 8 bytecode).
+# Build DBAdmin.war (javax.servlet, Java 8 bytecode). The one war runs on its own with
+#   java -jar build/DBAdmin.war
+# and deploys into Tomcat 9.
 # Usage: ./build-war.sh [path/to/database.properties]
 # If a properties file is given it is bundled at WEB-INF/classes/database.properties
 # (same location the old deploy used). Without it, the WAR expects the file to be
@@ -13,14 +15,23 @@ if [ ! -f "$SERVLET_JAR" ]; then
 fi
 rm -rf build
 mkdir -p build/classes
-javac --release 8 -cp "$SERVLET_JAR" -d build/classes $(find src src-war -name '*.java')
+javac --release 8 -encoding UTF-8 -cp "$SERVLET_JAR" -d build/classes $(find src src-war -name '*.java')
 mkdir -p build/war/WEB-INF/classes
 cp -R web/. build/war/
 cp war/web.xml build/war/WEB-INF/
 cp -R build/classes/. build/war/WEB-INF/classes/
+# The launcher goes to the top of the war: it is what  java -jar DBAdmin.war  starts
+javac --release 8 -encoding UTF-8 -d build/war $(find src-launcher -name '*.java')
 if [ -n "$1" ] && [ -f "$1" ]; then
   cp "$1" build/war/WEB-INF/classes/database.properties
   echo "Bundled $1"
 fi
-(cd build/war && jar -cf ../DBAdmin.war .)
-echo "Built build/DBAdmin.war"
+VERSION="$(git describe --tags --always --dirty 2>/dev/null || echo unknown)"
+cat > build/MANIFEST.MF <<MANIFEST
+Manifest-Version: 1.0
+Implementation-Title: jWebDBAdmin
+Implementation-Version: $VERSION
+Main-Class: id.prasetya.jwebdbadmin.launch.Launcher
+MANIFEST
+(cd build/war && jar -cfm ../DBAdmin.war ../MANIFEST.MF .)
+echo "Built build/DBAdmin.war ($VERSION)"
