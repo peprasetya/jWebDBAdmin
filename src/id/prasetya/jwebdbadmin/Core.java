@@ -77,6 +77,10 @@ public final class Core {
             }
 
             String user = (String) sess.attr(USERKEY);
+            if (user != null && user.length() > 0 && !Store.usernameExists(Config.admin(), user)) {
+                sess.invalidate(); // removed by an administrator: log out now, not when the session expires
+                user = null;
+            }
             if (path.equals("/api/state")) return state(user, sess);
             if (user == null || user.length() == 0) return Resp.error(401, "Not logged in");
 
@@ -125,8 +129,20 @@ public final class Core {
             return Resp.error(404, "Not found: " + path);
         } catch (Exception e) {
             String msg = e.getMessage() != null ? e.getMessage() : e.toString();
-            return Resp.error(400, msg);
+            return Resp.error(400, redact(msg));
         }
+    }
+
+    private static final java.util.regex.Pattern SECRET_PARAM = java.util.regex.Pattern.compile(
+            "(?i)\\b(password|passwd|pwd|secret|token|apikey|api_key|accesskey|access_key)(\\s*[=:]\\s*)(?!(?:YES|NO)\\b)[^;&\\s,)'\"]+");
+    private static final java.util.regex.Pattern URL_LOGIN = java.util.regex.Pattern.compile(
+            "(://[^/:@\\s]+:)[^@/\\s]+@");
+
+    /** Drivers put the JDBC URL into some errors; hide any password in it before it goes out. */
+    static String redact(String msg) {
+        if (msg == null) return null;
+        String m = SECRET_PARAM.matcher(msg).replaceAll("$1$2***");
+        return URL_LOGIN.matcher(m).replaceAll("$1***@");
     }
 
     private static final java.util.Set<String> READ_PATHS = new java.util.HashSet<String>(java.util.Arrays.asList(
@@ -148,6 +164,8 @@ public final class Core {
         out.put("auth", Boolean.TRUE);
         out.put("user", user);
         out.put("admin", Boolean.valueOf(Store.isAdmin(Config.admin(), user)));
+        String setup = Store.adminSetupProblem(Config.admin());
+        if (setup != null) out.put("setupProblem", setup);
         out.put("forbidDestructive", Boolean.valueOf(Config.isForbidDestructive()));
         out.put("ai", map("enabled", Boolean.valueOf(Ai.enabled()),
                 "model", Ai.enabled() ? Config.aiModel() : ""));
@@ -219,16 +237,16 @@ public final class Core {
         if (!mine && !(Json.bool(d.get("shared"), false) && Json.bool(d.get("enabled"), false)))
             throw new SQLException("Database " + databaseId + " is not shared with you");
 
-        String useUrl = url;
+        String useUrl = newUrl.length() > 0 ? newUrl : url;
+        if (useUrl.length() == 0) throw new SQLException("No URL selected");
+        checkJdbcUrl(useUrl); // before anything is saved
         if (newUrl.length() > 0) {
-            useUrl = newUrl;
             // Only the creator adds URLs to the shared list: otherwise anyone could plant a URL
             // pointing at their own server and collect the next user's password.
             if (mine && !Store.urlExists(admin, databaseId, newUrl)) Store.addUrl(admin, databaseId, newUrl, user);
         } else if (useUrl.length() > 0 && !Store.urlExists(admin, databaseId, useUrl)) {
             throw new SQLException("Unknown URL for " + databaseId);
         }
-        if (useUrl.length() == 0) throw new SQLException("No URL selected");
 
         String useLogin;
         String usePassword;
@@ -242,12 +260,12 @@ public final class Core {
             usePassword = stored == null ? "" : stored;
         }
 
-        checkJdbcUrl(useUrl);
         Connection old = (Connection) sess.attr("conn:" + databaseId);
         if (old != null) try { old.close(); } catch (Exception ignore) {}
         Connection target = DriverManager.getConnection(useUrl, useLogin, usePassword);
         sess.attr("conn:" + databaseId, target);
-        sess.attr("conninfo:" + databaseId, new String[] { useUrl, useLogin, usePassword });
+        // Kept to reconnect; the password encrypted, since Tomcat may write sessions to disk.
+        sess.attr("conninfo:" + databaseId, new String[] { useUrl, useLogin, Secret.encrypt(usePassword) });
         sess.attr("hist:" + databaseId, null);
 
         String product = "";
@@ -262,7 +280,9 @@ public final class Core {
     private static final String[] BAD_OPTIONS = { "socketfactory", "sslfactory", "sslhostnameverifier",
             "sslpasswordcallback", "authenticationpluginclassname", "autodeserialize", "queryinterceptors",
             "statementinterceptors", "exceptioninterceptors", "connectionlifecycleinterceptors",
-            "allowloadlocalinfile", "allowurlinlocalinfile", "loggerfile" };
+            "allowloadlocalinfile", "allowurlinlocalinfile", "loggerfile", "propertiestransform",
+            "clientinfoprovider", "loadbalanceexceptionchecker", "loadbalancestrategy", "profilereventhandler",
+            "logger=", "connectionpropertiesfile", "jaasapplicationname", "kerberosserverfile" };
 
     /**
      * Users type JDBC URLs, and the server opens them. Refuse the admin database,
@@ -272,7 +292,7 @@ public final class Core {
     static void checkJdbcUrl(String url) throws SQLException {
         String lower = url.trim().toLowerCase();
         String adminUrl = Config.get("jdbcurl", null);
-        if (adminUrl != null && lower.equals(adminUrl.toLowerCase()))
+        if (adminUrl != null && urlBase(lower).equals(urlBase(adminUrl.toLowerCase())))
             throw new SQLException("The admin database can't be opened here");
         String allow = Config.get("jdbc.allow", null);
         if (allow != null) {
@@ -284,8 +304,41 @@ public final class Core {
                 if (lower.startsWith(p))
                     throw new SQLException(p + " URLs open files on the server; list the prefix in jdbc.allow to permit them");
         }
+        String decoded = percentDecode(lower).replaceAll("\\s+", "");
         for (String bad : BAD_OPTIONS)
-            if (lower.contains(bad)) throw new SQLException("JDBC URL option not allowed: " + bad);
+            if (lower.contains(bad) || decoded.contains(bad))
+                throw new SQLException("JDBC URL option not allowed: " + bad.replace("=", ""));
+    }
+
+    /** The URL without its options (after ? or ;) and trailing slashes: same server and database. */
+    static String urlBase(String url) {
+        String u = url.trim();
+        int cut = u.length();
+        for (char ch : new char[] { '?', ';' }) {
+            int i = u.indexOf(ch);
+            if (i >= 0 && i < cut) cut = i;
+        }
+        u = u.substring(0, cut);
+        while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+        return u;
+    }
+
+    /** %xx decoding only (no '+' to space), so encoded option names can't slip past the list. */
+    static String percentDecode(String s) {
+        java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch == '%' && i + 2 < s.length()) {
+                try {
+                    b.write(Integer.parseInt(s.substring(i + 1, i + 3), 16));
+                    i += 2;
+                    continue;
+                } catch (NumberFormatException ignore) {}
+            }
+            byte[] bytes = String.valueOf(ch).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            b.write(bytes, 0, bytes.length);
+        }
+        return new String(b.toByteArray(), java.nio.charset.StandardCharsets.UTF_8).toLowerCase();
     }
 
     private static Resp dbDisconnect(Sess sess, Map<String, Object> b) {
@@ -319,6 +372,29 @@ public final class Core {
 
     // ---------- target-database operations ----------
 
+    /** Opens a connection from a session's conninfo (url, login, encrypted password). */
+    private static Connection open(String[] info) throws SQLException {
+        String pw = Secret.decrypt(info[2]);
+        return DriverManager.getConnection(info[0], info[1], pw == null ? "" : pw);
+    }
+
+    /**
+     * One request at a time on a session's connection to a database: a JDBC connection
+     * can't run two statements at once (MySQL refuses while a result streams), and a
+     * reconnect must not close it under another request.
+     */
+    private static Object lock(Sess sess, String databaseId) {
+        synchronized (Core.class) {
+            Object l = sess.attr("lock:" + databaseId);
+            if (l == null) {
+                l = new Object();
+                sess.attr("lock:" + databaseId, l);
+            }
+            return l;
+        }
+    }
+
+    /** Call while holding lock(sess, databaseId). */
     private static Connection target(Sess sess, String databaseId) throws SQLException {
         req(databaseId, "database");
         Connection c = (Connection) sess.attr("conn:" + databaseId);
@@ -329,21 +405,26 @@ public final class Core {
             String[] info = (String[]) sess.attr("conninfo:" + databaseId);
             if (info == null) throw new SQLException("Not connected to " + databaseId);
             try { c.close(); } catch (Exception ignore) {}
-            c = DriverManager.getConnection(info[0], info[1], info[2]);
+            c = open(info);
             sess.attr("conn:" + databaseId, c);
         }
         return c;
     }
 
     private static Resp metadata(Sess sess, String databaseId) throws SQLException {
-        return Resp.json(Db.metadata(target(sess, databaseId)));
+        req(databaseId, "database");
+        synchronized (lock(sess, databaseId)) {
+            return Resp.json(Db.metadata(target(sess, databaseId)));
+        }
     }
 
     private static Resp query(String user, Sess sess, Map<String, Object> b) throws SQLException {
         String databaseId = req(Json.str(b.get("databaseId"), ""), "databaseId");
         String sql = req(Json.str(b.get("sql"), ""), "sql");
-        Connection c = target(sess, databaseId);
-        List<Object> results = Db.execute(c, sql, Config.maxRows(), Config.isForbidDestructive());
+        List<Object> results;
+        synchronized (lock(sess, databaseId)) {
+            results = Db.execute(target(sess, databaseId), sql, Config.maxRows(), Config.isForbidDestructive());
+        }
         try {
             logHistory(user, sess, databaseId, sql.trim());
         } catch (Exception e) {
@@ -368,15 +449,20 @@ public final class Core {
     private static Resp csv(String user, Sess sess, Map<String, Object> b, final boolean xlsx) throws SQLException {
         String databaseId = req(Json.str(b.get("databaseId"), ""), "databaseId");
         String sql = req(Json.str(b.get("sql"), ""), "sql");
-        List<String> stmts = Db.split(sql);
-        if (stmts.size() != 1) throw new SQLException("CSV download runs a single statement");
-        final String one = stmts.get(0);
-        if (Config.isForbidDestructive()) {
-            String w = Db.firstWord(one);
-            if (w.equals("delete") || w.equals("drop") || w.equals("truncate"))
-                throw new SQLException("Destructive SQL is not allowed");
+        // Its own connection: an export can stream for minutes, and the user's grid keeps working meanwhile.
+        final Connection c = sideConnection(sess, databaseId);
+        final String one;
+        try {
+            int d = Db.dialect(c);
+            List<String> stmts = Db.split(sql, d);
+            if (stmts.size() != 1) throw new SQLException("CSV download runs a single statement");
+            one = stmts.get(0);
+            String problem = Config.isForbidDestructive() ? Db.destructiveProblem(one, d) : null;
+            if (problem != null) throw new SQLException(problem);
+        } catch (SQLException e) {
+            try { c.close(); } catch (Exception ignore) {}
+            throw e;
         }
-        final Connection c = target(sess, databaseId);
         try {
             logHistory(user, sess, databaseId, sql.trim());
         } catch (Exception e) {
@@ -387,15 +473,33 @@ public final class Core {
         r.headers.put("Content-Disposition", "attachment; filename=" + databaseId.replaceAll("[^\\w.-]", "_") + (xlsx ? ".xlsx" : ".csv"));
         r.writer = new BodyWriter() {
             public void write(java.io.OutputStream os) throws java.io.IOException {
-                if (xlsx) Xlsx.write(c, one, os); else Db.writeCsv(c, one, os);
+                try {
+                    if (xlsx) Xlsx.write(c, one, os); else Db.writeCsv(c, one, os);
+                } finally {
+                    try { c.close(); } catch (Exception ignore) {}
+                }
             }
         };
         return r;
     }
 
+    /**
+     * A separate connection with the user's URL and login, for work that must not share
+     * the session's connection: the AI's read-only transactions would otherwise wrap
+     * (and roll back) whatever the user runs at the same moment, and a long export
+     * would hold up the user's queries. The caller closes it.
+     */
+    static Connection sideConnection(Sess sess, String databaseId) throws SQLException {
+        req(databaseId, "database");
+        String[] info = (String[]) sess.attr("conninfo:" + databaseId);
+        if (info == null || sess.attr("conn:" + databaseId) == null)
+            throw new SQLException("Not connected to " + databaseId);
+        return open(info);
+    }
+
     private static Resp aiChat(final Sess sess, Map<String, Object> b) throws Exception {
         final String databaseId = req(Json.str(b.get("databaseId"), ""), "databaseId");
-        final Connection target = target(sess, databaseId);
+        final Connection target = sideConnection(sess, databaseId);
         final List<Object> messages = Json.arr(b.get("messages"));
         final String editorSql = Json.str(b.get("editorSql"), "");
         final String resultCsv = Json.str(b.get("resultCsv"), "");
@@ -405,7 +509,11 @@ public final class Core {
         r.headers.put("X-Accel-Buffering", "no"); // stop reverse proxies from buffering the stream
         r.writer = new BodyWriter() {
             public void write(java.io.OutputStream os) throws java.io.IOException {
-                Ai.chatStream(sess, databaseId, target, messages, editorSql, resultCsv, reasoning, os);
+                try {
+                    Ai.chatStream(sess, databaseId, target, messages, editorSql, resultCsv, reasoning, os);
+                } finally {
+                    try { target.close(); } catch (Exception ignore) {}
+                }
             }
         };
         return r;
@@ -413,8 +521,10 @@ public final class Core {
 
     private static Resp rowUpdate(Sess sess, Map<String, Object> b) throws SQLException {
         String databaseId = req(Json.str(b.get("databaseId"), ""), "databaseId");
-        return Resp.json(Db.updateRow(target(sess, databaseId),
-                Json.str(b.get("table"), ""), Json.obj(b.get("pk")), Json.obj(b.get("set"))));
+        synchronized (lock(sess, databaseId)) {
+            return Resp.json(Db.updateRow(target(sess, databaseId),
+                    Json.str(b.get("table"), ""), Json.obj(b.get("pk")), Json.obj(b.get("set"))));
+        }
     }
 
     // ---------- favorites ----------
@@ -492,7 +602,8 @@ public final class Core {
                 sess.attr(STATEKEY, provider + state);
                 return Resp.redirect(google().getAuthorizationEndpoint(authPoint(baseUrl), state));
             } catch (Exception e) {
-                return Resp.html("<html><body>OpenID initialization failed: " + e.getMessage() + "</body></html>");
+                return Resp.html("<html><body>OpenID initialization failed: " + html(String.valueOf(e.getMessage()))
+                        + "</body></html>");
             }
         }
 
@@ -504,7 +615,7 @@ public final class Core {
             if (sstate.length() > 1 && sstate.substring(1).equals(q.get("state"))) {
                 sess.attr(STATEKEY, null);
                 try {
-                    Map<String, Object> tokens = google().exchangeCode(code);
+                    Map<String, Object> tokens = google().exchangeCode(code, authPoint(baseUrl));
                     String idToken = Json.str(tokens.get("id_token"), null);
                     if (idToken != null) {
                         String[] parts = idToken.split("\\.");
@@ -512,9 +623,16 @@ public final class Core {
                             Map<String, Object> claims = Json.obj(Json.parse(
                                     new String(Base64.getUrlDecoder().decode(parts[1]), "UTF-8")));
                             String email = Json.str(claims.get("email"), "");
-                            String username = Store.userByGoogle(Config.admin(), email);
-                            if (username == null) username = Store.claimFirstUser(Config.admin(), email);
-                            if (username != null) {
+                            Object verified = claims.get("email_verified");
+                            String username = null;
+                            // Only a provider-verified address identifies the account owner.
+                            if (Boolean.TRUE.equals(verified) || "true".equals(verified)) {
+                                username = Store.userByGoogle(Config.admin(), email);
+                                if (username == null) username = Store.claimFirstUser(Config.admin(), email);
+                            }
+                            if (!(Boolean.TRUE.equals(verified) || "true".equals(verified))) {
+                                message = "error:" + email + " is not a verified email address";
+                            } else if (username != null) {
                                 sess.attr(USERKEY, username);
                                 message = "check";
                             } else {
@@ -532,12 +650,21 @@ public final class Core {
         if (slashIdx > 0) {
             target = target.substring(0, slashIdx);
         }
-        return Resp.html("<html><head><script>window.opener.postMessage('"
-                + message.replace("\\", "\\\\").replace("'", "\\'")
-                + "', '" + target + "');window.close();</script></head><body></body></html>");
+        return Resp.html("<html><head><script>window.opener.postMessage(" + jsString(message)
+                + ", " + jsString(target) + ");window.close();</script></head><body></body></html>");
     }
 
     // ---------- misc ----------
+
+    /** A JavaScript string literal that is also safe inside an HTML script element. */
+    static String jsString(String s) {
+        return Json.write(s).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+                .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
+    }
+
+    static String html(String s) {
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
+    }
 
     private static final String ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     private static final SecureRandom RND = new SecureRandom();

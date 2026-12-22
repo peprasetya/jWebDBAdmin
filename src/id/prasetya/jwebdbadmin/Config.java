@@ -155,11 +155,27 @@ public final class Config {
         return v == null || v.trim().isEmpty() ? dflt : v.trim();
     }
 
-    /** Shared connection to the admin database (USERS/DBLIST/FAVORITES/HISTORY/...). */
-    static synchronized Connection admin() throws SQLException {
+    /**
+     * Shared connection to the admin database (USERS/DBLIST/FAVORITES/HISTORY/...).
+     * Every Store method is synchronized on Store.class, and so is this, so the health
+     * check never closes the connection while another request is using it.
+     */
+    static Connection admin() throws SQLException {
+        synchronized (Store.class) {
+            return adminLocked();
+        }
+    }
+
+    private static Connection adminLocked() throws SQLException {
         if (adminConn != null) {
             try {
-                adminConn.prepareStatement(get("testsyntax", "select 1")).executeQuery().close();
+                String test = get("testsyntax", null);
+                if (test == null) {
+                    if (adminConn.isValid(5)) return adminConn;
+                    throw new SQLException("admin connection is no longer valid");
+                }
+                java.sql.Statement st = adminConn.createStatement();
+                try { st.executeQuery(test).close(); } finally { st.close(); }
                 return adminConn;
             } catch (SQLException e) {
                 try { adminConn.close(); } catch (Exception ignore) {}
@@ -199,6 +215,17 @@ public final class Config {
     /** Display limit for the web grid; CSV download always exports every row. */
     static int maxRows() {
         try { return Integer.parseInt(get("maxrows", "1000")); } catch (NumberFormatException e) { return 1000; }
+    }
+
+    /** Seconds before a query, export or row edit is cancelled; 0 (the default) means no limit. */
+    static int queryTimeout() { return seconds("querytimeout", 0); }
+
+    /** Seconds before a query the AI runs by itself is cancelled; default 30, 0 means no limit. */
+    static int aiQueryTimeout() { return seconds("ai.querytimeout", 30); }
+
+    private static int seconds(String key, int dflt) {
+        try { return Math.max(0, Integer.parseInt(get(key, String.valueOf(dflt)).trim())); }
+        catch (NumberFormatException e) { return dflt; }
     }
 
     // AI assistant (OpenAI-compatible endpoint, e.g. Ollama). Absent url or model = feature off.

@@ -98,7 +98,7 @@ public final class Ai {
                     String content;
                     if (sql.trim().isEmpty()) {
                         content = "Error: no sql argument given.";
-                    } else if (isReadOnly(sql)) {
+                    } else if (isReadOnly(sql, Db.dialect(target))) {
                         sse.event("run", Core.map("sql", sql));
                         Map<String, Object> runInfo;
                         try {
@@ -109,8 +109,8 @@ public final class Ai {
                             content = b.toString();
                             runInfo = Core.map("sql", sql, "ok", Boolean.TRUE);
                         } catch (Exception e) {
-                            content = "SQL error: " + e.getMessage();
-                            runInfo = Core.map("sql", sql, "ok", Boolean.FALSE, "error", String.valueOf(e.getMessage()));
+                            content = "SQL error: " + Core.redact(e.getMessage());
+                            runInfo = Core.map("sql", sql, "ok", Boolean.FALSE, "error", String.valueOf(Core.redact(e.getMessage())));
                         }
                         toolRuns.add(runInfo);
                         sse.event("ran", runInfo);
@@ -128,7 +128,7 @@ public final class Ai {
             sse.event("done", Core.map("reply", reply, "suggestions", suggestions, "toolRuns", toolRuns));
         } catch (Exception e) {
             String msg = e.getMessage() != null ? e.getMessage() : e.toString();
-            try { sse.event("error", Core.map("error", msg)); } catch (IOException ignore) {}
+            try { sse.event("error", Core.map("error", Core.redact(msg))); } catch (IOException ignore) {}
         }
     }
 
@@ -140,6 +140,7 @@ public final class Ai {
     /**
      * Runs the model's query inside a read-only transaction that is always rolled
      * back, so a statement that slips past isReadOnly() still cannot change data.
+     * The connection is the AI request's own (Core.sideConnection), never the user's.
      */
     static List<Object> runReadOnly(Connection c, String sql) throws java.sql.SQLException {
         boolean autoCommit = c.getAutoCommit();
@@ -147,7 +148,7 @@ public final class Ai {
         try {
             c.setAutoCommit(false);
             try { c.setReadOnly(true); } catch (java.sql.SQLException ignore) {} // e.g. SQLite after open
-            return Db.execute(c, sql, Config.maxRows(), true);
+            return Db.execute(c, sql, Config.maxRows(), true, Config.aiQueryTimeout());
         } finally {
             try { c.rollback(); } catch (java.sql.SQLException ignore) {}
             try { c.setReadOnly(readOnly); } catch (java.sql.SQLException ignore) {}
@@ -155,10 +156,12 @@ public final class Ai {
         }
     }
 
-    static boolean isReadOnly(String sql) {
-        for (String one : Db.split(sql)) {
-            String w = Db.firstWord(one);
-            String rest = Db.stripComments(one).trim().replaceFirst("(?i)^[a-z]+", "");
+    static boolean isReadOnly(String sql) { return isReadOnly(sql, Db.GENERIC); }
+
+    static boolean isReadOnly(String sql, int dialect) {
+        for (String one : Db.split(sql, dialect)) {
+            String w = Db.firstWord(one, dialect);
+            String rest = Db.stripComments(one, dialect).trim().replaceFirst("(?i)^[a-z]+", "");
             // after the first word: no write keywords, INTO (OUTFILE / SELECT INTO), EXPLAIN ANALYZE,
             // MySQL # comments, or PRAGMA x=y; '=' is only refused for PRAGMA (WHERE needs it).
             java.util.regex.Matcher m = WRITES.matcher(rest);

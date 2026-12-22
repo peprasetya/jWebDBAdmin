@@ -25,19 +25,43 @@ public final class Db {
 
     static List<Object> execute(Connection c, String sql, int maxRows, boolean forbidDestructive)
             throws SQLException {
-        List<String> stmts = split(sql);
+        return execute(c, sql, maxRows, forbidDestructive, Config.queryTimeout());
+    }
+
+    /** Runs a script statement by statement. timeoutSeconds 0 means no limit. */
+    static List<Object> execute(Connection c, String sql, int maxRows, boolean forbidDestructive, int timeoutSeconds)
+            throws SQLException {
+        int d = dialect(c);
+        List<String> stmts = split(sql, d);
         if (stmts.isEmpty()) throw new SQLException("Nothing to execute");
         if (forbidDestructive) {
             for (String one : stmts) {
-                String w = firstWord(one);
-                if (w.equals("delete") || w.equals("drop") || w.equals("truncate")) {
-                    throw new SQLException("Destructive SQL is not allowed");
-                }
+                String problem = destructiveProblem(one, d);
+                if (problem != null) throw new SQLException(problem);
             }
         }
         List<Object> results = new ArrayList<Object>();
-        for (String one : stmts) results.add(runOne(c, one, maxRows));
+        for (String one : stmts) results.addAll(runOne(c, one, maxRows, timeoutSeconds, d));
         return results;
+    }
+
+    /** Most results one statement may return (procedures can return several). */
+    private static final int MAX_RESULTS = 50;
+
+    /** Row-by-row streaming on the MySQL protocol, so large results don't buffer in memory. */
+    static boolean streams(Connection c) {
+        try {
+            String url = c.getMetaData().getURL();
+            return url != null && (url.startsWith("jdbc:mysql:") || url.startsWith("jdbc:mariadb:"));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** setQueryTimeout where the driver supports it. */
+    static void timeout(Statement st, int seconds) {
+        if (seconds <= 0) return;
+        try { st.setQueryTimeout(seconds); } catch (Exception ignore) {}
     }
 
     /**
@@ -47,53 +71,76 @@ public final class Db {
      * connection. The row cap is applied while reading instead, with row-by-row
      * streaming on the MySQL protocol so large results don't buffer in memory.
      */
-    private static Map<String, Object> runOne(Connection c, String sql, int maxRows) throws SQLException {
-        Map<String, Object> out = new LinkedHashMap<String, Object>();
+    private static List<Map<String, Object>> runOne(Connection c, String sql, int maxRows, int timeoutSeconds, int d)
+            throws SQLException {
+        List<Map<String, Object>> all = new ArrayList<Map<String, Object>>();
         long t0 = System.currentTimeMillis();
         Statement st = c.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
         try {
-            try {
-                String url = c.getMetaData().getURL();
-                if (url != null && (url.startsWith("jdbc:mysql:") || url.startsWith("jdbc:mariadb:")))
-                    st.setFetchSize(Integer.MIN_VALUE);
-            } catch (Exception ignore) {}
+            boolean streaming = streams(c);
+            if (streaming) st.setFetchSize(Integer.MIN_VALUE);
+            timeout(st, timeoutSeconds);
             boolean hasRs = st.execute(sql);
-            if (hasRs) {
-                ResultSet rs = st.getResultSet();
-                try {
-                    ResultSetMetaData md = rs.getMetaData();
-                    int nc = md.getColumnCount();
-                    List<Object> cols = new ArrayList<Object>();
-                    for (int i = 1; i <= nc; i++) {
-                        Map<String, Object> col = new LinkedHashMap<String, Object>();
-                        col.put("name", md.getColumnLabel(i));
-                        col.put("type", md.getColumnTypeName(i));
-                        cols.add(col);
-                    }
-                    List<Object> rows = new ArrayList<Object>();
+            boolean first = true;
+            while (true) {
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                if (hasRs) {
                     boolean truncated = false;
-                    while (rs.next()) {
-                        if (rows.size() >= maxRows) { truncated = true; break; }
-                        List<Object> row = new ArrayList<Object>(nc);
-                        for (int i = 1; i <= nc; i++) row.add(cell(rs, i));
-                        rows.add(row);
+                    List<Object> cols = new ArrayList<Object>();
+                    ResultSet rs = st.getResultSet();
+                    try {
+                        ResultSetMetaData md = rs.getMetaData();
+                        int nc = md.getColumnCount();
+                        for (int i = 1; i <= nc; i++) {
+                            Map<String, Object> col = new LinkedHashMap<String, Object>();
+                            col.put("name", md.getColumnLabel(i));
+                            col.put("type", md.getColumnTypeName(i));
+                            cols.add(col);
+                        }
+                        List<Object> rows = new ArrayList<Object>();
+                        while (rs.next()) {
+                            if (rows.size() >= maxRows) { truncated = true; break; }
+                            List<Object> row = new ArrayList<Object>(nc);
+                            for (int i = 1; i <= nc; i++) row.add(cell(rs, i));
+                            rows.add(row);
+                        }
+                        out.put("columns", cols);
+                        out.put("rows", rows);
+                        out.put("truncated", truncated);
+                        // Closing a streaming result reads every remaining row; stop the server sending them.
+                        if (truncated && streaming) try { st.cancel(); } catch (Exception ignore) {}
+                    } finally {
+                        try { rs.close(); } catch (Exception ignore) {}
                     }
-                    out.put("columns", cols);
-                    out.put("rows", rows);
-                    out.put("truncated", truncated);
-                    Map<String, Object> edit = editableInfo(c, sql, cols);
-                    if (edit != null) out.put("editable", edit);
-                } finally {
-                    try { rs.close(); } catch (Exception ignore) {}
+                    // Only after the result is closed: a streaming MySQL connection can't run
+                    // the primary-key lookup while a result is still open.
+                    if (first) {
+                        Map<String, Object> edit = editableInfo(c, sql, cols, d);
+                        if (edit != null) out.put("editable", edit);
+                    }
+                    all.add(out);
+                    if (truncated && streaming) break; // the statement was cancelled
+                } else {
+                    int count = st.getUpdateCount();
+                    if (count == -1) break; // no more results
+                    out.put("updateCount", count);
+                    all.add(out);
                 }
-            } else {
-                out.put("updateCount", st.getUpdateCount());
+                first = false;
+                if (all.size() >= MAX_RESULTS) break;
+                hasRs = st.getMoreResults();
             }
         } finally {
             try { st.close(); } catch (Exception ignore) {}
         }
-        out.put("ms", System.currentTimeMillis() - t0);
-        return out;
+        if (all.isEmpty()) {
+            Map<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("updateCount", -1);
+            all.add(out);
+        }
+        long ms = System.currentTimeMillis() - t0;
+        for (Map<String, Object> out : all) out.put("ms", ms);
+        return all;
     }
 
     private static Object cell(ResultSet rs, int i) throws SQLException {
@@ -114,80 +161,198 @@ public final class Db {
         return String.valueOf(v);
     }
 
-    // ---------- statement splitting (quote/comment aware) ----------
+    // ---------- SQL text scanning (quote/comment aware, per database dialect) ----------
 
-    static List<String> split(String sql) {
-        List<String> out = new ArrayList<String>();
-        StringBuilder cur = new StringBuilder();
-        int i = 0, n = sql.length();
+    static final int GENERIC = 0, MYSQL = 1, POSTGRES = 2;
+
+    /** The SQL dialect of a connection, from its JDBC URL. */
+    static int dialect(Connection c) {
+        try { return dialectOf(c.getMetaData().getURL()); } catch (Exception e) { return GENERIC; }
+    }
+
+    static int dialectOf(String url) {
+        if (url == null) return GENERIC;
+        String u = url.toLowerCase();
+        if (u.startsWith("jdbc:mysql:") || u.startsWith("jdbc:mariadb:")) return MYSQL;
+        if (u.startsWith("jdbc:postgresql:") || u.startsWith("jdbc:pgsql:")) return POSTGRES;
+        return GENERIC;
+    }
+
+    /** Kinds of pieces in SQL text. EXEC is code inside a MySQL executable comment (slash-star-bang). */
+    private static final int CODE = 0, STRING = 1, COMMENT = 2, EXEC = 3;
+
+    /** Cuts SQL text into {kind, from, to} pieces. */
+    private static List<int[]> pieces(String sql, int d) {
+        List<int[]> out = new ArrayList<int[]>();
+        scan(sql, 0, sql.length(), d, false, out);
+        return out;
+    }
+
+    private static boolean identChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '_' || c == '$';
+    }
+
+    private static void scan(String sql, int from, int n, int d, boolean inExec, List<int[]> out) {
+        int i = from, codeFrom = from;
+        int codeKind = inExec ? EXEC : CODE;
         while (i < n) {
             char ch = sql.charAt(i);
+            char next = i + 1 < n ? sql.charAt(i + 1) : '\0';
+            int kind = -1, end = -1;
             if (ch == '\'' || ch == '"' || ch == '`') {
-                char q = ch;
-                cur.append(ch);
-                i++;
-                while (i < n) {
-                    char d = sql.charAt(i);
-                    cur.append(d);
-                    i++;
-                    if (d == q) {
-                        if (q == '\'' && i < n && sql.charAt(i) == '\'') { cur.append('\''); i++; continue; }
-                        break;
+                // MySQL: backslash escapes in '' and "" strings. Postgres: only in E'' strings.
+                boolean bs = (d == MYSQL && ch != '`')
+                        || (d == POSTGRES && ch == '\'' && i > from
+                            && (sql.charAt(i - 1) == 'E' || sql.charAt(i - 1) == 'e')
+                            && (i - 1 == from || !identChar(sql.charAt(i - 2))));
+                kind = STRING;
+                end = quotedEnd(sql, i, n, ch, bs);
+            } else if (ch == '-' && next == '-'
+                    && (d != MYSQL || i + 2 >= n || sql.charAt(i + 2) <= ' ')) { // MySQL needs "-- "
+                kind = COMMENT;
+                end = lineEnd(sql, i, n);
+            } else if (ch == '#' && d == MYSQL) {
+                kind = COMMENT;
+                end = lineEnd(sql, i, n);
+            } else if (ch == '/' && next == '*') {
+                if (d == MYSQL && i + 2 < n && sql.charAt(i + 2) == '!') {
+                    // Executable comment: MySQL runs what is inside, so it is code, not a comment.
+                    int body = i + 3;
+                    while (body < n && body < i + 9 && Character.isDigit(sql.charAt(body))) body++;
+                    int close = sql.indexOf("*/", body);
+                    if (close < 0 || close > n) close = n;
+                    if (codeFrom < i) out.add(new int[] { codeKind, codeFrom, i });
+                    out.add(new int[] { COMMENT, i, body });
+                    scan(sql, body, close, d, true, out);
+                    int after = Math.min(n, close + 2);
+                    if (close < after) out.add(new int[] { COMMENT, close, after });
+                    i = after;
+                    codeFrom = after;
+                    continue;
+                }
+                kind = COMMENT;
+                end = blockCommentEnd(sql, i, n, d == POSTGRES);
+            } else if (ch == '$' && d == POSTGRES && (i == from || !identChar(sql.charAt(i - 1)))) {
+                int j = i + 1;
+                if (j < n && !Character.isDigit(sql.charAt(j))) {
+                    while (j < n && (Character.isLetterOrDigit(sql.charAt(j)) || sql.charAt(j) == '_')) j++;
+                    if (j < n && sql.charAt(j) == '$') {
+                        String tag = sql.substring(i, j + 1);
+                        int close = sql.indexOf(tag, j + 1);
+                        kind = STRING;
+                        end = close < 0 || close + tag.length() > n ? n : close + tag.length();
                     }
                 }
-            } else if (ch == '-' && i + 1 < n && sql.charAt(i + 1) == '-') {
-                while (i < n && sql.charAt(i) != '\n') { cur.append(sql.charAt(i)); i++; }
-            } else if (ch == '/' && i + 1 < n && sql.charAt(i + 1) == '*') {
-                int end = sql.indexOf("*/", i + 2);
-                end = end < 0 ? n : end + 2;
-                cur.append(sql, i, end);
-                i = end;
-            } else if (ch == ';') {
-                out.add(cur.toString());
-                cur.setLength(0);
-                i++;
-            } else {
-                cur.append(ch);
-                i++;
+            }
+            if (kind < 0) { i++; continue; }
+            if (codeFrom < i) out.add(new int[] { codeKind, codeFrom, i });
+            out.add(new int[] { kind, i, end });
+            i = end;
+            codeFrom = end;
+        }
+        if (codeFrom < n) out.add(new int[] { codeKind, codeFrom, n });
+    }
+
+    private static int quotedEnd(String sql, int i, int n, char q, boolean backslash) {
+        int j = i + 1;
+        while (j < n) {
+            char c = sql.charAt(j);
+            if (backslash && c == '\\') { j += 2; continue; }
+            if (c == q) {
+                if (j + 1 < n && sql.charAt(j + 1) == q) { j += 2; continue; }
+                return j + 1;
+            }
+            j++;
+        }
+        return n;
+    }
+
+    private static int lineEnd(String sql, int i, int n) {
+        int e = sql.indexOf('\n', i);
+        return e < 0 || e > n ? n : e;
+    }
+
+    private static int blockCommentEnd(String sql, int i, int n, boolean nested) {
+        int depth = 1, j = i + 2;
+        while (j < n) {
+            if (sql.charAt(j) == '*' && j + 1 < n && sql.charAt(j + 1) == '/') {
+                j += 2;
+                if (--depth == 0 || !nested) return j;
+            } else if (nested && sql.charAt(j) == '/' && j + 1 < n && sql.charAt(j + 1) == '*') {
+                depth++;
+                j += 2;
+            } else j++;
+        }
+        return n;
+    }
+
+    static List<String> split(String sql) { return split(sql, GENERIC); }
+
+    /** Splits a script at top-level semicolons, keeping each statement's comments. */
+    static List<String> split(String sql, int d) {
+        List<String> out = new ArrayList<String>();
+        int stmtFrom = 0;
+        for (int[] p : pieces(sql, d)) {
+            if (p[0] != CODE) continue;
+            for (int k = p[1]; k < p[2]; k++) {
+                if (sql.charAt(k) == ';') {
+                    out.add(sql.substring(stmtFrom, k));
+                    stmtFrom = k + 1;
+                }
             }
         }
-        out.add(cur.toString());
+        out.add(sql.substring(stmtFrom));
         List<String> clean = new ArrayList<String>();
-        for (String s : out) if (stripComments(s).trim().length() > 0) clean.add(s);
+        for (String s : out) if (stripComments(s, d).trim().length() > 0) clean.add(s);
         return clean;
     }
 
-    static String stripComments(String sql) {
+    static String stripComments(String sql) { return stripComments(sql, GENERIC); }
+
+    /** The statement without comments (strings kept; MySQL executable comments kept as code). */
+    static String stripComments(String sql, int d) {
         StringBuilder b = new StringBuilder();
-        int i = 0, n = sql.length();
-        while (i < n) {
-            char ch = sql.charAt(i);
-            if (ch == '\'' || ch == '"' || ch == '`') {
-                char q = ch;
-                b.append(ch);
-                i++;
-                while (i < n) {
-                    char d = sql.charAt(i);
-                    b.append(d);
-                    i++;
-                    if (d == q) break;
-                }
-            } else if (ch == '-' && i + 1 < n && sql.charAt(i + 1) == '-') {
-                while (i < n && sql.charAt(i) != '\n') i++;
-            } else if (ch == '/' && i + 1 < n && sql.charAt(i + 1) == '*') {
-                int end = sql.indexOf("*/", i + 2);
-                i = end < 0 ? n : end + 2;
-            } else {
-                b.append(ch);
-                i++;
-            }
+        for (int[] p : pieces(sql, d)) {
+            if (p[0] == COMMENT) b.append(' ');
+            else b.append(sql, p[1], p[2]);
         }
         return b.toString();
     }
 
-    static String firstWord(String sql) {
-        Matcher m = Pattern.compile("[A-Za-z]+").matcher(stripComments(sql));
+    /** Only the code a server would parse as keywords: comments dropped, string contents blanked. */
+    static String codeOnly(String sql, int d) {
+        StringBuilder b = new StringBuilder();
+        for (int[] p : pieces(sql, d)) {
+            if (p[0] == COMMENT) b.append(' ');
+            else if (p[0] == STRING) b.append(" '' ");
+            else b.append(sql, p[1], p[2]);
+        }
+        return b.toString();
+    }
+
+    static String firstWord(String sql) { return firstWord(sql, GENERIC); }
+
+    static String firstWord(String sql, int d) {
+        Matcher m = Pattern.compile("[A-Za-z]+").matcher(codeOnly(sql, d));
         return m.find() ? m.group().toLowerCase() : "";
+    }
+
+    private static final Pattern DELETES = Pattern.compile("\\b(delete|truncate|drop)\\b", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * Why a statement is refused while destructive queries are forbidden, or null. A convenience
+     * against slips, not a security boundary: anyone who may run UPDATE can still lose data.
+     */
+    static String destructiveProblem(String stmt, int d) {
+        String code = codeOnly(stmt, d);
+        if (code.indexOf(';') >= 0) // only possible inside a MySQL executable comment
+            return "Destructive SQL is not allowed: a semicolon inside a /*! */ comment hides a second statement";
+        String w = firstWord(code, GENERIC);
+        if (w.equals("delete") || w.equals("drop") || w.equals("truncate"))
+            return "Destructive SQL is not allowed";
+        if (w.equals("with") && DELETES.matcher(code).find())
+            return "Destructive SQL is not allowed (DELETE inside WITH)";
+        return null;
     }
 
     // ---------- CSV export ----------
@@ -197,9 +362,8 @@ public final class Db {
         try {
             Statement st = c.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
             try {
-                try { // stream row-by-row on MySQL, like the old SqlBean did
-                    if (c.getMetaData().getURL().startsWith("jdbc:mysql://")) st.setFetchSize(Integer.MIN_VALUE);
-                } catch (Exception ignore) {}
+                if (streams(c)) st.setFetchSize(Integer.MIN_VALUE); // row by row on MySQL and MariaDB
+                timeout(st, Config.queryTimeout());
                 java.io.Writer w = new java.io.BufferedWriter(new java.io.OutputStreamWriter(os, "UTF-8"));
                 boolean hasRs = st.execute(sql);
                 if (!hasRs) {
@@ -274,9 +438,9 @@ public final class Db {
                     + "\\s*(?:where\\b.*|order\\s+by\\b.*|limit\\b.*)?$",
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
-    private static Map<String, Object> editableInfo(Connection c, String sql, List<Object> cols) {
+    private static Map<String, Object> editableInfo(Connection c, String sql, List<Object> cols, int d) {
         try {
-            Matcher m = SIMPLE_SELECT.matcher(stripComments(sql).trim());
+            Matcher m = SIMPLE_SELECT.matcher(stripComments(sql, d).trim());
             if (!m.matches()) return null;
             String table = unquote(m.group(2));
             List<String> pks = primaryKeys(c, table);
@@ -357,6 +521,7 @@ public final class Db {
             }
         }
         PreparedStatement ps = c.prepareStatement(sb.toString());
+        timeout(ps, Config.queryTimeout());
         try {
             for (int i = 0; i < vals.size(); i++) {
                 Object v = vals.get(i);
@@ -506,6 +671,10 @@ public final class Db {
         }
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("product", dm.getDatabaseProductName() + " " + dm.getDatabaseProductVersion());
+        String quote = "\"";
+        try { String q = dm.getIdentifierQuoteString(); if (q != null && q.trim().length() == 1) quote = q.trim(); }
+        catch (Exception ignore) {}
+        out.put("quote", quote); // for quoting table names in generated SQL
         out.put("tables", new ArrayList<Object>(tables.values()));
         return out;
     }

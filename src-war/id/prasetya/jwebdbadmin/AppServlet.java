@@ -54,8 +54,14 @@ public class AppServlet extends HttpServlet {
 
         final HttpSession session = request.getSession(true);
         Core.Sess sess = new Core.Sess() {
-            public Object attr(String key) { return session.getAttribute(key); }
+            public Object attr(String key) {
+                Object v = session.getAttribute(key);
+                return v instanceof Closing ? ((Closing) v).value : v;
+            }
             public void attr(String key, Object value) {
+                if (value instanceof AutoCloseable) value = new Closing((AutoCloseable) value);
+                // A login gets a new session id: the old one may be known to someone else (session fixation).
+                if (Core.USERKEY.equals(key) && value != null) request.changeSessionId();
                 if (value == null) session.removeAttribute(key);
                 else session.setAttribute(key, value);
             }
@@ -84,5 +90,19 @@ public class AppServlet extends HttpServlet {
         PrintWriter out = response.getWriter();
         out.print(resp.body);
         out.flush();
+    }
+
+    /**
+     * Holds a database connection in the HttpSession and closes it when it leaves the
+     * session: logout, timeout, replacement or shutdown. Not Serializable, so Tomcat
+     * never writes it to disk with a persisted session.
+     */
+    static final class Closing implements javax.servlet.http.HttpSessionBindingListener {
+        final AutoCloseable value;
+        Closing(AutoCloseable value) { this.value = value; }
+        public void valueBound(javax.servlet.http.HttpSessionBindingEvent e) {}
+        public void valueUnbound(javax.servlet.http.HttpSessionBindingEvent e) {
+            try { value.close(); } catch (Exception ignore) {}
+        }
     }
 }

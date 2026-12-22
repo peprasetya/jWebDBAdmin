@@ -117,15 +117,27 @@ Tomcat's `lib/`; classes listed in DDRIVER are registered at startup.
   indexes), the editor SQL, and the current result as CSV. Read-only
   statements run automatically through a tool; data-modifying SQL is never
   executed — it becomes a "Send to SQL editor" suggestion button.
-- **Destructive guard**: DELETE/DROP/TRUNCATE blocked unless
-  `allowDestructiveQuery=true` — config-only, enforced server-side.
+- **Destructive guard**: DELETE/DROP/TRUNCATE (also inside `WITH` and MySQL
+  `/*! */` comments) blocked unless `allowDestructiveQuery=true` —
+  config-only, enforced server-side. It guards against slips, not against a
+  user who means harm: UPDATE and ALTER still run.
+- **Query timeouts**: `querytimeout=` (seconds, default 0 = none) for queries,
+  exports and row edits; the AI's own queries stop after `ai.querytimeout=`
+  (default 30).
+- **Scripts**: statements are split per database: Postgres `$$` bodies and
+  `E''` strings, MySQL `#` comments and backslash escapes stay intact. A
+  procedure that returns several result sets shows all of them.
 - **Administrators** (USERS.ISADMIN, added automatically to an existing
   database) manage users, admins and JDBC drivers in Settings. On a fresh
-  install the first Google account to log in is registered as admin; on an
-  upgraded database the earliest user in HISTORY becomes admin.
+  install the first Google account to log in is registered as admin, so log in
+  yourself right after installing; on an upgraded database the earliest user in
+  HISTORY becomes admin. If the admin database user may not add the column, the
+  app still works without admin rights and the page shows the ALTER TABLE to run.
 - **JDBC URL guard**: users can't open the admin database, file-based drivers
-  (sqlite/h2/hsqldb/derby) or driver options that load classes or local files;
-  `jdbc.allow=` (comma-separated prefixes) restricts URLs further.
+  (sqlite/h2/hsqldb/derby) or known driver options that load classes or local
+  files. That list can't know every option of every driver, so on a shared
+  server set `jdbc.allow=` (comma-separated URL prefixes, e.g. your database
+  hosts) to allow only the servers you mean.
 - **Saved passwords encrypted** (AES-GCM) in DBUSERS with a key from
   `passwordkey=` (or derived from `openid.secret`); old plaintext rows are
   encrypted the next time they are used.
