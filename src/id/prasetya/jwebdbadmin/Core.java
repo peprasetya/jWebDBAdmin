@@ -12,13 +12,13 @@ import java.util.Map;
 
 /**
  * All request handling, independent of the HTTP container. Adapters:
- * Standalone (JDK HttpServer, for testing) and AppServlet (Tomcat deploy).
+ * server.HttpServer (running on its own) and AppServlet (Tomcat deploy).
  */
 public final class Core {
 
     private Core() {}
 
-    /** Container-neutral session (HttpSession in Tomcat, cookie map standalone). */
+    /** Container-neutral session (HttpSession in Tomcat, server.SessionStore on its own). */
     public interface Sess {
         Object attr(String key);
         void attr(String key, Object value);
@@ -54,7 +54,7 @@ public final class Core {
         return m;
     }
 
-    private static final String USERKEY = "username";
+    public static final String USERKEY = "username";
     private static final String STATEKEY = "loginstate";
     private static OpenId google;
 

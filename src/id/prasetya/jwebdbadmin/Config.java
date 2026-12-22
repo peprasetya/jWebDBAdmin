@@ -22,7 +22,7 @@ import java.util.Properties;
  *        ${com.sun.aas.instanceRoot}/config/ (GlassFish / Payara)
  *        ${jetty.base}/                      (Jetty)
  *   4. ~/.jwebdbadmin.properties             (user home)
- *   5. ./database.properties                 (standalone runner)
+ *   5. ./database.properties                 (running on its own)
  *   6. classpath /database.properties        (legacy, e.g. bundled WAR)
  *
  * Keys: driver, jdbcurl, user, password, testsyntax, allowDestructiveQuery,
@@ -37,7 +37,7 @@ public final class Config {
     private static Connection adminConn;
     private static boolean driversRegistered = false;
 
-    static synchronized Properties props() {
+    public static synchronized Properties props() {
         if (props == null) {
             props = new Properties();
             InputStream is = null;
