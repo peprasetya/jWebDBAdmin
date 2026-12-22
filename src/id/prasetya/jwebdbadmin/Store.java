@@ -69,6 +69,11 @@ public final class Store {
             }
         }
         adminColumn = true;
+        try {
+            int shared = count(c, "Select Count(*) From (Select USERNAME From USERS Group By USERNAME Having Count(*) > 1) X");
+            if (shared > 0) System.err.println("Warning: " + shared + " username(s) in USERS belong to more than one "
+                    + "Google account; those accounts share saved logins and admin rights. Give each its own username.");
+        } catch (SQLException ignore) {}
         if (count(c, "Select Count(*) From USERS Where ISADMIN=1") > 0) return;
         String first = null;
         PreparedStatement ps = c.prepareStatement(
@@ -192,7 +197,21 @@ public final class Store {
         return out;
     }
 
-    static void addUser(Connection c, String google, String username) throws SQLException {
+    /**
+     * Saved logins, databases, favorites, history and the admin role all hang on the
+     * username, so two accounts must never share one.
+     */
+    static synchronized void addUser(Connection c, String google, String username) throws SQLException {
+        google = google.trim();
+        username = username.trim();
+        if (userByGoogle(c, google) != null) throw new SQLException(google + " is already registered");
+        PreparedStatement q = c.prepareStatement("Select Count(*) From USERS Where LOWER(USERNAME)=LOWER(?)");
+        q.setString(1, username);
+        ResultSet r = q.executeQuery();
+        boolean taken = r.next() && r.getInt(1) > 0;
+        r.close();
+        q.close();
+        if (taken) throw new SQLException("The username " + username + " is already taken");
         PreparedStatement ps = c.prepareStatement("Insert Into USERS (GOOGLE,USERNAME) Values (?,?)");
         ps.setString(1, google);
         ps.setString(2, username);
