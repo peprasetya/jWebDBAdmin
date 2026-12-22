@@ -252,7 +252,8 @@ public final class Core {
         if (old != null) try { old.close(); } catch (Exception ignore) {}
         Connection target = DriverManager.getConnection(useUrl, useLogin, usePassword);
         sess.attr("conn:" + databaseId, target);
-        sess.attr("conninfo:" + databaseId, new String[] { useUrl, useLogin, usePassword });
+        // Kept to reconnect; the password encrypted, since Tomcat may write sessions to disk.
+        sess.attr("conninfo:" + databaseId, new String[] { useUrl, useLogin, Secret.encrypt(usePassword) });
         sess.attr("hist:" + databaseId, null);
 
         String product = "";
@@ -359,6 +360,29 @@ public final class Core {
 
     // ---------- target-database operations ----------
 
+    /** Opens a connection from a session's conninfo (url, login, encrypted password). */
+    private static Connection open(String[] info) throws SQLException {
+        String pw = Secret.decrypt(info[2]);
+        return DriverManager.getConnection(info[0], info[1], pw == null ? "" : pw);
+    }
+
+    /**
+     * One request at a time on a session's connection to a database: a JDBC connection
+     * can't run two statements at once (MySQL refuses while a result streams), and a
+     * reconnect must not close it under another request.
+     */
+    private static Object lock(Sess sess, String databaseId) {
+        synchronized (Core.class) {
+            Object l = sess.attr("lock:" + databaseId);
+            if (l == null) {
+                l = new Object();
+                sess.attr("lock:" + databaseId, l);
+            }
+            return l;
+        }
+    }
+
+    /** Call while holding lock(sess, databaseId). */
     private static Connection target(Sess sess, String databaseId) throws SQLException {
         req(databaseId, "database");
         Connection c = (Connection) sess.attr("conn:" + databaseId);
@@ -369,21 +393,26 @@ public final class Core {
             String[] info = (String[]) sess.attr("conninfo:" + databaseId);
             if (info == null) throw new SQLException("Not connected to " + databaseId);
             try { c.close(); } catch (Exception ignore) {}
-            c = DriverManager.getConnection(info[0], info[1], info[2]);
+            c = open(info);
             sess.attr("conn:" + databaseId, c);
         }
         return c;
     }
 
     private static Resp metadata(Sess sess, String databaseId) throws SQLException {
-        return Resp.json(Db.metadata(target(sess, databaseId)));
+        req(databaseId, "database");
+        synchronized (lock(sess, databaseId)) {
+            return Resp.json(Db.metadata(target(sess, databaseId)));
+        }
     }
 
     private static Resp query(String user, Sess sess, Map<String, Object> b) throws SQLException {
         String databaseId = req(Json.str(b.get("databaseId"), ""), "databaseId");
         String sql = req(Json.str(b.get("sql"), ""), "sql");
-        Connection c = target(sess, databaseId);
-        List<Object> results = Db.execute(c, sql, Config.maxRows(), Config.isForbidDestructive());
+        List<Object> results;
+        synchronized (lock(sess, databaseId)) {
+            results = Db.execute(target(sess, databaseId), sql, Config.maxRows(), Config.isForbidDestructive());
+        }
         try {
             logHistory(user, sess, databaseId, sql.trim());
         } catch (Exception e) {
@@ -416,7 +445,8 @@ public final class Core {
             if (w.equals("delete") || w.equals("drop") || w.equals("truncate"))
                 throw new SQLException("Destructive SQL is not allowed");
         }
-        final Connection c = target(sess, databaseId);
+        // Its own connection: an export can stream for minutes, and the user's grid keeps working meanwhile.
+        final Connection c = sideConnection(sess, databaseId);
         try {
             logHistory(user, sess, databaseId, sql.trim());
         } catch (Exception e) {
@@ -427,7 +457,11 @@ public final class Core {
         r.headers.put("Content-Disposition", "attachment; filename=" + databaseId.replaceAll("[^\\w.-]", "_") + (xlsx ? ".xlsx" : ".csv"));
         r.writer = new BodyWriter() {
             public void write(java.io.OutputStream os) throws java.io.IOException {
-                if (xlsx) Xlsx.write(c, one, os); else Db.writeCsv(c, one, os);
+                try {
+                    if (xlsx) Xlsx.write(c, one, os); else Db.writeCsv(c, one, os);
+                } finally {
+                    try { c.close(); } catch (Exception ignore) {}
+                }
             }
         };
         return r;
@@ -436,13 +470,15 @@ public final class Core {
     /**
      * A separate connection with the user's URL and login, for work that must not share
      * the session's connection: the AI's read-only transactions would otherwise wrap
-     * (and roll back) whatever the user runs at the same moment. The caller closes it.
+     * (and roll back) whatever the user runs at the same moment, and a long export
+     * would hold up the user's queries. The caller closes it.
      */
     static Connection sideConnection(Sess sess, String databaseId) throws SQLException {
-        target(sess, databaseId); // the user must be connected to this database
+        req(databaseId, "database");
         String[] info = (String[]) sess.attr("conninfo:" + databaseId);
-        if (info == null) throw new SQLException("Not connected to " + databaseId);
-        return DriverManager.getConnection(info[0], info[1], info[2]);
+        if (info == null || sess.attr("conn:" + databaseId) == null)
+            throw new SQLException("Not connected to " + databaseId);
+        return open(info);
     }
 
     private static Resp aiChat(final Sess sess, Map<String, Object> b) throws Exception {
@@ -469,8 +505,10 @@ public final class Core {
 
     private static Resp rowUpdate(Sess sess, Map<String, Object> b) throws SQLException {
         String databaseId = req(Json.str(b.get("databaseId"), ""), "databaseId");
-        return Resp.json(Db.updateRow(target(sess, databaseId),
-                Json.str(b.get("table"), ""), Json.obj(b.get("pk")), Json.obj(b.get("set"))));
+        synchronized (lock(sess, databaseId)) {
+            return Resp.json(Db.updateRow(target(sess, databaseId),
+                    Json.str(b.get("table"), ""), Json.obj(b.get("pk")), Json.obj(b.get("set"))));
+        }
     }
 
     // ---------- favorites ----------
