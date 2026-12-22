@@ -56,6 +56,8 @@ public class AppServlet extends HttpServlet {
         Core.Sess sess = new Core.Sess() {
             public Object attr(String key) { return session.getAttribute(key); }
             public void attr(String key, Object value) {
+                // A login gets a new session id: the old one may be known to someone else (session fixation).
+                if (Core.USERKEY.equals(key) && value != null) request.changeSessionId();
                 if (value == null) session.removeAttribute(key);
                 else session.setAttribute(key, value);
             }

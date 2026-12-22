@@ -54,7 +54,7 @@ public final class Core {
         return m;
     }
 
-    private static final String USERKEY = "username";
+    public static final String USERKEY = "username";
     private static final String STATEKEY = "loginstate";
     private static OpenId google;
 
@@ -548,7 +548,8 @@ public final class Core {
                 sess.attr(STATEKEY, provider + state);
                 return Resp.redirect(google().getAuthorizationEndpoint(authPoint(baseUrl), state));
             } catch (Exception e) {
-                return Resp.html("<html><body>OpenID initialization failed: " + e.getMessage() + "</body></html>");
+                return Resp.html("<html><body>OpenID initialization failed: " + html(String.valueOf(e.getMessage()))
+                        + "</body></html>");
             }
         }
 
@@ -560,7 +561,7 @@ public final class Core {
             if (sstate.length() > 1 && sstate.substring(1).equals(q.get("state"))) {
                 sess.attr(STATEKEY, null);
                 try {
-                    Map<String, Object> tokens = google().exchangeCode(code);
+                    Map<String, Object> tokens = google().exchangeCode(code, authPoint(baseUrl));
                     String idToken = Json.str(tokens.get("id_token"), null);
                     if (idToken != null) {
                         String[] parts = idToken.split("\\.");
@@ -568,9 +569,16 @@ public final class Core {
                             Map<String, Object> claims = Json.obj(Json.parse(
                                     new String(Base64.getUrlDecoder().decode(parts[1]), "UTF-8")));
                             String email = Json.str(claims.get("email"), "");
-                            String username = Store.userByGoogle(Config.admin(), email);
-                            if (username == null) username = Store.claimFirstUser(Config.admin(), email);
-                            if (username != null) {
+                            Object verified = claims.get("email_verified");
+                            String username = null;
+                            // Only a provider-verified address identifies the account owner.
+                            if (Boolean.TRUE.equals(verified) || "true".equals(verified)) {
+                                username = Store.userByGoogle(Config.admin(), email);
+                                if (username == null) username = Store.claimFirstUser(Config.admin(), email);
+                            }
+                            if (!(Boolean.TRUE.equals(verified) || "true".equals(verified))) {
+                                message = "error:" + email + " is not a verified email address";
+                            } else if (username != null) {
                                 sess.attr(USERKEY, username);
                                 message = "check";
                             } else {
@@ -588,12 +596,21 @@ public final class Core {
         if (slashIdx > 0) {
             target = target.substring(0, slashIdx);
         }
-        return Resp.html("<html><head><script>window.opener.postMessage('"
-                + message.replace("\\", "\\\\").replace("'", "\\'")
-                + "', '" + target + "');window.close();</script></head><body></body></html>");
+        return Resp.html("<html><head><script>window.opener.postMessage(" + jsString(message)
+                + ", " + jsString(target) + ");window.close();</script></head><body></body></html>");
     }
 
     // ---------- misc ----------
+
+    /** A JavaScript string literal that is also safe inside an HTML script element. */
+    static String jsString(String s) {
+        return Json.write(s).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+                .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
+    }
+
+    static String html(String s) {
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
+    }
 
     private static final String ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     private static final SecureRandom RND = new SecureRandom();

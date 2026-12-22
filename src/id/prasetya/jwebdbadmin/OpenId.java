@@ -21,7 +21,6 @@ public final class OpenId {
     private final String secret;
     private final String scope;
     private Map<String, Object> configuration;
-    private String redirectURI;
 
     OpenId(String configURL, String clientId, String secret, String scope) throws IOException {
         this.configURL = configURL;
@@ -46,16 +45,16 @@ public final class OpenId {
     String getAuthorizationEndpoint(String redirectURI, String state) {
         String url = Json.str(configuration.get("authorization_endpoint"), null);
         if (url == null) return "#";
-        this.redirectURI = encode(redirectURI);
-        return url + "?scope=" + encode(scope) + "&response_type=code&state=" + state
-                + "&client_id=" + clientId + "&redirect_uri=" + this.redirectURI;
+        return url + "?scope=" + encode(scope) + "&response_type=code&state=" + encode(state)
+                + "&client_id=" + encode(clientId) + "&redirect_uri=" + encode(redirectURI);
     }
 
-    Map<String, Object> exchangeCode(String code) throws IOException {
+    /** redirectURI must be the one sent to the authorization endpoint. */
+    Map<String, Object> exchangeCode(String code, String redirectURI) throws IOException {
         String tokenEndpoint = Json.str(configuration.get("token_endpoint"), null);
         if (tokenEndpoint == null) throw new IOException("No token_endpoint in OpenID configuration");
-        String data = "client_id=" + clientId + "&client_secret=" + encode(secret)
-                + "&grant_type=authorization_code&redirect_uri=" + redirectURI + "&code=" + code;
+        String data = "client_id=" + encode(clientId) + "&client_secret=" + encode(secret)
+                + "&grant_type=authorization_code&redirect_uri=" + encode(redirectURI) + "&code=" + encode(code);
         HttpURLConnection conn = (HttpURLConnection) new URL(tokenEndpoint).openConnection();
         conn.setRequestMethod("POST");
         conn.setDoInput(true);
